@@ -3,6 +3,36 @@
 Each release is a Docker image at `ghcr.io/openstuff-dev/open-purpose:<version>`.
 Migrations run when the new version starts and only move forward, so back up first.
 
+## Unreleased
+
+Migration `024_project_and_scope_changes` adds three proposal kinds, `summary_auto` on projects and
+`archived_at` on scopes. Back up first.
+
+### Agents (MCP)
+
+- The server instructions are short enough that MCP clients pass them on whole, and name every
+  skill. `agent/AGENTS.snippet.md` and the **Connect an agent** page share one text; a test keeps
+  them, the instructions and the skills in step with the tools.
+- `update_project` changes a project's name, summary or websites. The summary follows the first
+  sentence of the project purpose until someone sets it; `create_project` takes a summary of its
+  own.
+- `update_scope` corrects a scope and `archive_scope` retires one: it stops applying and its
+  documents are disabled until a person restores it on the scope's page. Agents propose both.
+- `create_scope` refuses a scope that shares a path or stack with an existing scope or a pending
+  proposal, and says how a narrower or wider one combines with it. Agents count the files a
+  scope's paths match with `git ls-files` and send `matching_files` with `create_scope` and
+  `update_scope`; paths that match nothing are refused, and reviewers see the count.
+  `list_scopes` shows each scope's rule count and the pending scope proposals.
+- `get_context` shows the project summary and one ranked **Gaps you can fill** list, each with the
+  call that fills it. On a coding task it only counts them.
+- Every write tool ends the same way: what happened, what to tell the user, and the next call.
+- New `tidy-context` skill; `describe-project` and `init-openpurpose` use the new tools.
+
+### Web app
+
+- The Inbox reviews project changes, scope changes and scope archives.
+- A scope can be archived and restored on its page.
+
 ## 0.6.1
 
 ### Web app

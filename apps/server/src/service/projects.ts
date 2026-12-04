@@ -3,12 +3,13 @@ import type { Db, Queryable } from '../db.js';
 import { tx } from '../db.js';
 import { AppError, badRequest, mapPgError, notFound } from '../errors.js';
 import { parseRemote, slugify, type RemoteInfo } from '../domain/remote.js';
+import { summaryFrom } from '../domain/summary.js';
 import { claimSlug } from './aliases.js';
-import { insertDocument, insertSection } from './content.js';
-import type { Project, Repository, Website } from './types.js';
+import { insertDocument, insertSection, purposeSummary } from './content.js';
+import type { ChangeSpec, Project, Repository, Website } from './types.js';
 
 export const PROJECT_COLS =
-  'p.id, p.organization_id, p.slug, p.name, p.summary, p.reviewed, p.websites, p.created_at, p.updated_at, p.archived_at';
+  'p.id, p.organization_id, p.slug, p.name, p.summary, p.summary_auto, p.reviewed, p.websites, p.created_at, p.updated_at, p.archived_at';
 
 export interface ProjectListItem extends Project {
   organization_slug: string;
@@ -139,14 +140,17 @@ export async function createProject(db: Db, a: Access, input: ProjectInput): Pro
   a.requireContribute(orgId);
   if (!input.name.trim()) throw badRequest('name is required');
   const slug = input.slug ? input.slug.toLowerCase() : slugify(input.name);
+  // Without a summary of its own, the summary follows the purpose's first sentence.
+  const given = !!input.summary?.trim();
+  const summary = given ? (input.summary ?? '').trim() : summaryFrom(input.purpose ?? '');
   try {
     return await tx(db, async (c) => {
       await claimSlug(c, 'project', { organization_id: orgId }, slug, null, input.take_alias);
       const { rows } = await c.query<Project>(
-        `INSERT INTO projects (organization_id, slug, name, summary, reviewed, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, organization_id, slug, name, summary, reviewed, websites, created_at, updated_at, archived_at`,
-        [orgId, slug, input.name.trim(), input.summary ?? '', a.canEdit(orgId), a.actor.id],
+        `INSERT INTO projects (organization_id, slug, name, summary, summary_auto, reviewed, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, organization_id, slug, name, summary, summary_auto, reviewed, websites, created_at, updated_at, archived_at`,
+        [orgId, slug, input.name.trim(), summary, !given, a.canEdit(orgId), a.actor.id],
       );
       const project = rows[0];
       const level = { organization_id: orgId, project_id: project.id, scope_id: null };
@@ -201,21 +205,33 @@ export async function updateProject(
   }
   try {
     return await tx(db, async (c) => {
+      // A summary set by hand stays; an empty one follows the purpose again.
+      // A form sends the summary it shows: unchanged, it keeps following the purpose.
+      const given = input.summary?.trim();
+      const auto =
+        given === undefined || (given && given === cur.summary) ? cur.summary_auto : !given;
+      const summary =
+        input.summary === undefined
+          ? cur.summary
+          : auto
+            ? await purposeSummary(c, cur.id)
+            : input.summary.trim();
       const { rows } = await c.query<Project>(
-        `UPDATE projects SET slug = $2, name = $3, summary = $4, reviewed = $5,
+        `UPDATE projects SET slug = $2, name = $3, summary = $4, summary_auto = $8, reviewed = $5,
                 archived_at = CASE WHEN $6::boolean IS NULL THEN archived_at
                                    WHEN $6 THEN COALESCE(archived_at, now()) ELSE NULL END,
                 organization_id = $7, updated_at = now()
           WHERE id = $1
-          RETURNING id, organization_id, slug, name, summary, reviewed, websites, created_at, updated_at, archived_at`,
+          RETURNING id, organization_id, slug, name, summary, summary_auto, reviewed, websites, created_at, updated_at, archived_at`,
         [
           cur.id,
           input.slug?.toLowerCase() ?? cur.slug,
           input.name ?? cur.name,
-          input.summary ?? cur.summary,
+          summary,
           input.reviewed ?? cur.reviewed,
           input.archived ?? null,
           input.organization_id ?? cur.organization_id,
+          auto,
         ],
       );
       // Moving a project to another organization moves its scopes, documents and proposals with it.
@@ -232,6 +248,40 @@ export async function updateProject(
   } catch (err) {
     throw mapPgError(err);
   }
+}
+
+/**
+ * Internal: apply a change to a project's name (`name`), summary (`summary`) or websites, as
+ * `spec.fields` names them. An empty summary follows the purpose again. No permission check.
+ */
+export async function applyProjectChange(
+  c: Queryable,
+  cur: Project,
+  name: string,
+  summary: string,
+  spec: ChangeSpec,
+): Promise<Project> {
+  const f = new Set(spec.fields);
+  // The summary it already has keeps following the purpose, if it did.
+  const same = !!summary.trim() && summary.trim() === cur.summary;
+  const auto = f.has('summary') && !same ? !summary.trim() : cur.summary_auto;
+  const nextSummary = !f.has('summary')
+    ? cur.summary
+    : auto
+      ? await purposeSummary(c, cur.id)
+      : summary.trim();
+  const { rows } = await c.query<Project>(
+    `UPDATE projects p SET name = $2, summary = $3, summary_auto = $4, websites = $5::jsonb, updated_at = now()
+      WHERE p.id = $1 RETURNING ${PROJECT_COLS}`,
+    [
+      cur.id,
+      f.has('name') && name.trim() ? name.trim() : cur.name,
+      nextSummary,
+      auto,
+      JSON.stringify(f.has('websites') ? (spec.websites ?? []) : cur.websites),
+    ],
+  );
+  return rows[0];
 }
 
 /** Replace a project's websites. Anyone who can edit the project may. */

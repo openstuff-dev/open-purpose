@@ -9,7 +9,15 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Button, Chip, ConfirmDialog, Control, Field, EmptyState } from '@openstuff-dev/ui-angular';
+import {
+  Badge,
+  Button,
+  Chip,
+  ConfirmDialog,
+  Control,
+  Field,
+  EmptyState,
+} from '@openstuff-dev/ui-angular';
 import { Api } from '../core/api';
 import type { Repository, Scope } from '../core/models';
 import { Session, claimingOldSlug } from '../core/session';
@@ -31,6 +39,7 @@ export const repoName = (key: string) => key.slice(key.lastIndexOf('/') + 1) || 
 @Component({
   selector: 'app-scope-list',
   imports: [
+    Badge,
     EmptyState,
     ListSkeleton,
     RouterLink,
@@ -58,6 +67,9 @@ export const repoName = (key: string) => key.slice(key.lastIndexOf('/') + 1) || 
               }
             </a>
             <span class="scope-match">
+              @if (s.archived_at) {
+                <span os-badge tone="warning">Archived</span>
+              }
               @for (id of s.repository_ids; track id) {
                 <span os-chip tone="brand" class="mono" [title]="repoKey(id)"
                   ><app-icon name="branch" [size]="11" />{{ repoLabel(id) }}</span

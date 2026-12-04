@@ -70,7 +70,7 @@ export async function exportContent(
   ).rows;
   const projects = (
     await db.query<ExportProject>(
-      `SELECT p.id AS key, p.organization_id AS organization, p.slug, p.name, p.summary, p.reviewed, p.created_by,
+      `SELECT p.id AS key, p.organization_id AS organization, p.slug, p.name, p.summary, p.summary_auto, p.reviewed, p.created_by,
             p.created_at, p.updated_at, p.archived_at, p.websites,
             ARRAY(SELECT x.old_slug FROM slug_aliases x WHERE x.project_id = p.id ORDER BY x.created_at) AS aliases
        FROM projects p WHERE $1::uuid IS NULL OR p.organization_id = $1 ORDER BY p.created_at, p.slug`,
@@ -100,7 +100,7 @@ export async function exportContent(
   const scopes = (
     await db.query<ExportScope>(
       `SELECT s.id AS key, s.organization_id AS organization, s.project_id AS project, s.slug, s.name, s.description,
-            s.path_globs, s.stacks, s.position, s.created_at, s.updated_at,
+            s.path_globs, s.stacks, s.position, s.created_at, s.updated_at, s.archived_at,
             ARRAY(SELECT x.old_slug FROM slug_aliases x WHERE x.scope_id = s.id ORDER BY x.created_at) AS aliases,
             ARRAY(SELECT sr.repository_id::text FROM scope_repositories sr WHERE sr.scope_id = s.id ORDER BY sr.created_at) AS repositories
        FROM scopes s WHERE $1::uuid IS NULL OR s.organization_id = $1
@@ -249,7 +249,7 @@ async function exportProposals(
     await db.query<Row>(
       `SELECT id AS key, kind, status, organization_id AS organization, project_id AS project, scope_id AS scope,
             document_id AS document, section_id AS section, result_section_id AS result_section,
-            result_scope_id AS result_scope, scope_spec, document_spec, target_document_id AS target_document,
+            result_scope_id AS result_scope, scope_spec, document_spec, change_spec, target_document_id AS target_document,
             target_position, base_version, heading,
             body, rationale, context, revision, created_by, created_at, updated_at, reviewed_by, reviewed_at, review_note,
             auto_approved

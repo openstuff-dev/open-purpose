@@ -972,6 +972,12 @@ export async function buildApp(pool: Pool, config: Config): Promise<FastifyInsta
           parse(renameBody, req.body),
         ),
       );
+      api.post('/scopes/:id/archive', async (req) =>
+        content.archiveScope(req.db, req.access, (req.params as { id: string }).id),
+      );
+      api.post('/scopes/:id/restore', async (req) =>
+        content.restoreScope(req.db, req.access, (req.params as { id: string }).id),
+      );
       api.delete('/scopes/:id', async (req, reply) => {
         await content.deleteScope(req.db, req.access, (req.params as { id: string }).id);
         return reply.status(204).send();

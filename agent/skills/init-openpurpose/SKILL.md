@@ -44,7 +44,7 @@ Point them at the project's **What agents see** tab in the web UI, which shows t
 
 ## 5. Fill one gap
 
-Pick the most useful gap from step 4. Usually it is the project purpose: draft two or three sentences from the README and the code (what the project does, who uses it, what good looks like) and show the draft. When the person agrees, save it with `update_section`, or with `add_section` and the document's `[d:…]` id from the context. If the document doesn't exist yet (a glossary or the business logic, say), propose it with `propose_document`, its first sections included. Say where it went: a direct edit, or a proposal in the **Inbox** if the section or document is in propose mode.
+Pick the most useful gap: `get_context` with `path: "."` lists them under **Gaps you can fill**, most useful first, each with the call that fills it. Usually it is the project purpose: draft two or three sentences from the README and the code (what the project does, who uses it, what good looks like) and show the draft. Make the first sentence say what the project does and for whom: it becomes the summary other agents see in project lists. When the person agrees, save it with `update_section`, or with `add_section` and the document's `[d:…]` id from the context. If they want a different one-line summary, set it with `update_project`. If the document doesn't exist yet (a glossary or the business logic, say), propose it with `propose_document`, its first sections included. Say where it went: a direct edit, or a proposal in the **Inbox** if the section or document is in propose mode.
 
 If nothing is missing, skip this step and say so.
 
@@ -66,6 +66,7 @@ In three short lines, list what is now set up. Then suggest what to try next, pi
 
 - Approve the learning in the **Inbox**, then ask an agent for a task in this repo and watch it follow the rule.
 - Ask to "describe this project": the `describe-project` skill adds a scope with its first rules for each part of the code that has its own (`frontend/**`, or the `angular` stack).
+- Later, ask to "tidy OpenPurpose": the `tidy-context` skill archives duplicates, moves misfiled rules, corrects scopes and refreshes the summary.
 - Link related projects with `[[project-name]]` so agents learn about the services this one talks to.
 - Attach the project's OpenAPI spec on its **API** tab, so agents call endpoints with exact shapes.
 - Ask "anything you could fix here?" to see the findings agents have reported.

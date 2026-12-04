@@ -75,6 +75,7 @@ const fileSchema = z.object({
       slug,
       name: z.string().min(1),
       summary: z.string(),
+      summary_auto: z.boolean().optional(),
       reviewed: z.boolean(),
       created_by: ref,
       created_at: time,
@@ -131,6 +132,7 @@ const fileSchema = z.object({
       updated_at: time,
       aliases: z.array(slug),
       repositories: z.array(key),
+      archived_at: time.nullable().optional(),
     }),
   ),
   documents: z.array(
@@ -188,6 +190,9 @@ const fileSchema = z.object({
         'new_document',
         'archive_section',
         'move_section',
+        'edit_project',
+        'edit_scope',
+        'archive_scope',
       ]),
       status: z.enum(['pending', 'changes_requested', 'approved', 'rejected']),
       organization: ref,
@@ -212,6 +217,19 @@ const fileSchema = z.object({
         .object({
           kind: z.enum(PROPOSABLE_DOC_KINDS as [DocumentSpec['kind'], ...DocumentSpec['kind'][]]),
           slug,
+        })
+        .nullable()
+        .optional(),
+      // Files from before project and scope changes don't have it.
+      change_spec: z
+        .object({
+          fields: z.array(
+            z.enum(['name', 'summary', 'websites', 'description', 'path_globs', 'stacks', 'repository_ids']),
+          ),
+          websites: websites.optional(),
+          path_globs: z.array(z.string()).optional(),
+          stacks: z.array(z.string()).optional(),
+          repository_ids: z.array(z.string()).optional(),
         })
         .nullable()
         .optional(),

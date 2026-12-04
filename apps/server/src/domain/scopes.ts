@@ -114,3 +114,51 @@ export function mostSpecific<T extends ScopeRule>(matches: ScopeMatch<T>[]): T |
   }
   return best?.scope ?? null;
 }
+
+/** The literal folder a glob starts from, e.g. "apps/web" for "apps/web/**" or "apps/web/*.ts". */
+function globBase(glob: string): string {
+  const parts = normalizePath(glob).split('/');
+  const literal: string[] = [];
+  for (const p of parts) {
+    if (/[*?[\]{}()!]/.test(p)) break;
+    literal.push(p);
+  }
+  return literal.join('/');
+}
+
+export interface ScopeOverlap<T extends ScopeRule = ScopeRule> {
+  scope: T;
+  /** same: the same path or stack. inside: the new scope lies within it. contains: the reverse. */
+  kind: 'same' | 'inside' | 'contains';
+  /** The path or stack they share, e.g. 'path "apps/web/**"'. */
+  on: string;
+}
+
+/** How a scope about to be made (or changed) overlaps existing ones, the closest first. */
+export function scopeOverlaps<T extends ScopeRule>(
+  rule: { path_globs?: string[]; stacks?: string[] },
+  scopes: T[],
+): ScopeOverlap<T>[] {
+  const globs = (rule.path_globs ?? []).map(normalizePath).filter(Boolean);
+  const stacks = normalizeTags(rule.stacks ?? []);
+  const out: ScopeOverlap<T>[] = [];
+  for (const scope of scopes) {
+    const theirs = scope.path_globs.map(normalizePath).filter(Boolean);
+    const same =
+      globs.find((g) => theirs.some((t) => t.toLowerCase() === g.toLowerCase())) ??
+      stacks.find((s) => scope.stacks.includes(s));
+    if (same) {
+      out.push({ scope, kind: 'same', on: globs.includes(same) ? `path "${same}"` : `stack "${same}"` });
+      continue;
+    }
+    const inside = globs.find((g) => theirs.some((t) => globMatches(t, globBase(g))));
+    if (inside) {
+      out.push({ scope, kind: 'inside', on: `path "${inside}"` });
+      continue;
+    }
+    const contains = theirs.find((t) => globs.some((g) => globMatches(g, globBase(t))));
+    if (contains) out.push({ scope, kind: 'contains', on: `path "${contains}"` });
+  }
+  const order = { same: 0, inside: 1, contains: 2 };
+  return out.sort((x, y) => order[x.kind] - order[y.kind]);
+}

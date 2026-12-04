@@ -490,8 +490,9 @@ async function apply(run: Run): Promise<void> {
       summary: string;
       reviewed: boolean;
       websites: Website[];
+      summary_auto: boolean;
     }>(
-      `SELECT id, name, summary, reviewed, websites FROM projects
+      `SELECT id, name, summary, reviewed, websites, summary_auto FROM projects
         WHERE organization_id = $1 AND (slug = $2 OR slug = ANY($3::text[]) OR id IN (SELECT project_id FROM slug_aliases WHERE old_slug = $2))
         ORDER BY slug = $2 DESC LIMIT 1`,
       [orgId, p.slug, p.aliases],
@@ -502,24 +503,28 @@ async function apply(run: Run): Promise<void> {
       merged.projects++;
       // Files from before websites keep the project's own.
       const websites = p.websites ?? found[0].websites;
+      const summaryAuto = p.summary_auto ?? found[0].summary_auto;
       if (
         found[0].name !== p.name ||
         found[0].summary !== p.summary ||
         found[0].reviewed !== p.reviewed ||
+        found[0].summary_auto !== summaryAuto ||
         JSON.stringify(found[0].websites) !== JSON.stringify(websites)
       ) {
         if (updateMeta) {
           await c.query(
-            `UPDATE projects SET name = $2, summary = $3, reviewed = $4, websites = $5::jsonb, updated_at = now()
+            `UPDATE projects SET name = $2, summary = $3, reviewed = $4, websites = $5::jsonb, summary_auto = $6,
+                    updated_at = now()
               WHERE id = $1`,
-            [projectId, p.name, p.summary, p.reviewed, JSON.stringify(websites)],
+            [projectId, p.name, p.summary, p.reviewed, JSON.stringify(websites), summaryAuto],
           );
         } else metaKept++;
       }
     } else {
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO projects (organization_id, slug, name, summary, reviewed, created_by, created_at, updated_at, archived_at, websites)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb) RETURNING id`,
+        `INSERT INTO projects (organization_id, slug, name, summary, reviewed, created_by, created_at, updated_at, archived_at, websites,
+                               summary_auto)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11) RETURNING id`,
         [
           orgId,
           p.slug,
@@ -531,6 +536,7 @@ async function apply(run: Run): Promise<void> {
           p.updated_at,
           p.archived_at,
           JSON.stringify(p.websites ?? []),
+          p.summary_auto ?? false,
         ],
       );
       projectId = rows[0].id;
@@ -639,8 +645,9 @@ async function apply(run: Run): Promise<void> {
       description: string;
       path_globs: string[];
       stacks: string[];
+      archived_at: Date | null;
     }>(
-      `SELECT id, name, description, path_globs, stacks FROM scopes
+      `SELECT id, name, description, path_globs, stacks, archived_at FROM scopes
         WHERE organization_id IS NOT DISTINCT FROM $1 AND project_id IS NOT DISTINCT FROM $2
           AND (slug = $3 OR slug = ANY($4::text[]) OR id IN (SELECT scope_id FROM slug_aliases WHERE old_slug = $3))
         ORDER BY slug = $3 DESC LIMIT 1`,
@@ -651,21 +658,28 @@ async function apply(run: Run): Promise<void> {
       const f = found[0];
       scopeId = f.id;
       merged.scopes++;
+      // Files from before archiving keep the scope's own state.
+      const archivedAt =
+        s.archived_at === undefined ? f.archived_at : s.archived_at && new Date(s.archived_at);
       const differs =
         f.name !== s.name ||
         f.description !== s.description ||
         f.path_globs.join('\n') !== s.path_globs.join('\n') ||
-        f.stacks.join('\n') !== s.stacks.join('\n');
+        f.stacks.join('\n') !== s.stacks.join('\n') ||
+        f.archived_at?.getTime() !== (archivedAt || null)?.getTime();
       if (differs && updateMeta) {
         await c.query(
-          'UPDATE scopes SET name = $2, description = $3, path_globs = $4, stacks = $5, updated_at = now() WHERE id = $1',
-          [scopeId, s.name, s.description, s.path_globs, s.stacks],
+          `UPDATE scopes SET name = $2, description = $3, path_globs = $4, stacks = $5, archived_at = $6,
+                  archived_by = CASE WHEN $6::timestamptz IS NULL THEN NULL ELSE archived_by END, updated_at = now()
+            WHERE id = $1`,
+          [scopeId, s.name, s.description, s.path_globs, s.stacks, archivedAt || null],
         );
       } else if (differs) metaKept++;
     } else {
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO scopes (organization_id, project_id, slug, name, description, path_globs, stacks, position, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        `INSERT INTO scopes (organization_id, project_id, slug, name, description, path_globs, stacks, position, created_at, updated_at,
+                             archived_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
         [
           orgId,
           projectId,
@@ -677,6 +691,7 @@ async function apply(run: Run): Promise<void> {
           s.position,
           s.created_at,
           s.updated_at,
+          s.archived_at ?? null,
         ],
       );
       scopeId = rows[0].id;
@@ -1052,9 +1067,9 @@ async function apply(run: Run): Promise<void> {
       `INSERT INTO proposals (kind, status, organization_id, project_id, scope_id, document_id, section_id, result_section_id,
                               base_version, heading, body, rationale, context, revision, created_by, created_at, updated_at,
                               reviewed_by, reviewed_at, review_note, result_scope_id, scope_spec, auto_approved, document_spec,
-                              target_document_id, target_position)
+                              target_document_id, target_position, change_spec)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
-               $25, $26)
+               $25, $26, $27)
        RETURNING id`,
       [
         p.kind,
@@ -1083,6 +1098,20 @@ async function apply(run: Run): Promise<void> {
         p.document_spec ? JSON.stringify(p.document_spec) : null,
         id(ids.docs, p.target_document ?? null),
         p.target_position ?? null,
+        // A repository removed before the export keeps its old id, so approving still finds it gone
+        // instead of unbinding the scope.
+        p.change_spec
+          ? JSON.stringify({
+              ...p.change_spec,
+              ...(p.change_spec.repository_ids
+                ? {
+                    repository_ids: p.change_spec.repository_ids.map(
+                      (k) => ids.repos.get(k) ?? k,
+                    ),
+                  }
+                : {}),
+            })
+          : null,
       ],
     );
     const proposalId = rows[0].id;

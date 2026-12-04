@@ -10,6 +10,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import {
+  Badge,
   Breadcrumbs,
   Button,
   Chip,
@@ -36,6 +37,7 @@ const TABS: Tab[] = ['documents', 'agents', 'settings'];
 @Component({
   selector: 'app-scope',
   imports: [
+    Badge,
     PageSkeleton,
     Breadcrumbs,
     EmptyState,
@@ -81,6 +83,9 @@ const TABS: Tab[] = ['documents', 'agents', 'settings'];
           <p class="os-page-description">{{ s.description || fallback(s) }}</p>
           <p class="meta">
             <code>{{ fullSlug(s) }}</code>
+            @if (s.archived_at) {
+              <span os-badge tone="warning">Archived: agents don't get its rules</span>
+            }
           </p>
         </div>
         <div class="os-page-actions">
@@ -277,6 +282,21 @@ const TABS: Tab[] = ['documents', 'agents', 'settings'];
                 (changed)="reload()"
               />
             </section>
+            <section>
+              <h2>{{ s.archived_at ? 'Restore scope' : 'Archive scope' }}</h2>
+              <p class="quiet">
+                {{
+                  s.archived_at
+                    ? 'Brings it back, with the documents archiving disabled.'
+                    : 'Agents stop getting it and its documents. You can restore both later.'
+                }}
+              </p>
+              <div class="form-actions">
+                <button os-button type="button" (click)="toggleArchived()">
+                  <app-icon name="archive" />{{ s.archived_at ? 'Restore scope' : 'Archive scope' }}
+                </button>
+              </div>
+            </section>
             <section class="danger-zone">
               <h2>Delete scope</h2>
               <p class="quiet">Deletes its documents and learnings too.</p>
@@ -418,6 +438,23 @@ export class ScopePage {
       this.notices.ok('Saved scope');
       await this.load(this.id());
       this.resetDraft();
+    } catch (e) {
+      this.notices.error(e);
+    }
+  }
+
+  async toggleArchived(): Promise<void> {
+    const s = this.scope();
+    if (!s) return;
+    try {
+      if (s.archived_at) {
+        await this.api.restoreScope(s.id);
+        this.notices.ok(`Restored ${s.name}`);
+      } else {
+        await this.api.archiveScope(s.id);
+        this.notices.ok(`Archived ${s.name}. Agents no longer get its rules`);
+      }
+      await this.load(this.id());
     } catch (e) {
       this.notices.error(e);
     }

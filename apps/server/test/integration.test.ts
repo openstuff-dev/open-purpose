@@ -19,7 +19,11 @@ import { sectionActivitySql } from '../src/service/activity.js';
 import { createServer } from 'node:http';
 import { BILLING_SWAGGER_YAML, ORDER_API } from '../src/demo-specs.js';
 import { makeConnectionString, type ServerIntegration, vaultFor } from '@openstuff-dev/server';
-import { type StandIn, standInOpenAnnounce, standInOpenVersion } from '@openstuff-dev/server/testing';
+import {
+  type StandIn,
+  standInOpenAnnounce,
+  standInOpenVersion,
+} from '@openstuff-dev/server/testing';
 import { verifyUser } from '@openstuff-dev/announce/server';
 
 const DATABASE_URL =
@@ -31,7 +35,12 @@ let pool: Pool;
 let app: FastifyInstance;
 let base: string;
 
-interface Who { token: string; group?: string; org?: string; agent?: boolean }
+interface Who {
+  token: string;
+  group?: string;
+  org?: string;
+  agent?: boolean;
+}
 const root: Who = { token: ADMIN };
 
 async function api<T = any>(
@@ -289,7 +298,11 @@ describe('UC-5 and UC-6 connecting by pasting a connection string', () => {
       makeConnectionString('openversion', { url: ov.url, publicKey: KEY, deployToken: DEPLOY }),
     );
     expect(saved.status).toBe(200);
-    expect(saved.card).toMatchObject({ status: 'connected', hasDeployToken: true, source: 'database' });
+    expect(saved.card).toMatchObject({
+      status: 'connected',
+      hasDeployToken: true,
+      source: 'database',
+    });
     expect(saved.text).not.toContain(DEPLOY);
     const versionCheck = ov.requests.find((r) => r.path.startsWith('/api/v1/version'));
     expect(versionCheck?.headers.origin).toBe(PURPOSE);
@@ -302,29 +315,52 @@ describe('UC-5 and UC-6 connecting by pasting a connection string', () => {
     );
     expect(unknown.card.message).toContain('OpenVersion doesn’t recognise this public key');
 
-    const strict = await standInOpenVersion({ publicKey: KEY, allowedOrigins: ['https://else.example.com'] });
-    const blocked = await put('openversion', makeConnectionString('openversion', { url: strict.url, publicKey: KEY }));
+    const strict = await standInOpenVersion({
+      publicKey: KEY,
+      allowedOrigins: ['https://else.example.com'],
+    });
+    const blocked = await put(
+      'openversion',
+      makeConnectionString('openversion', { url: strict.url, publicKey: KEY }),
+    );
     await strict.close();
     expect(blocked.card.message).toContain(`Add ${PURPOSE} to allowed origins in OpenVersion`);
     expect(blocked.card.copy).toBe(PURPOSE);
 
-    const down = await put('openversion', makeConnectionString('openversion', { url: strict.url, publicKey: KEY }));
+    const down = await put(
+      'openversion',
+      makeConnectionString('openversion', { url: strict.url, publicKey: KEY }),
+    );
     expect(down.card.message).toContain('That address didn’t answer');
   });
 
   it('UC-5/S2 UC-6/S2 a connection string from the other product is refused by name', async () => {
-    const intoVersion = await put('openversion', makeConnectionString('openannounce', { url: oa.url, publicKey: FEED_KEY }));
+    const intoVersion = await put(
+      'openversion',
+      makeConnectionString('openannounce', { url: oa.url, publicKey: FEED_KEY }),
+    );
     expect(intoVersion.status).toBe(400);
-    expect(intoVersion.text).toContain('That’s a connection string from OpenAnnounce. Paste one from OpenVersion.');
-    const intoAnnounce = await put('openannounce', makeConnectionString('openversion', { url: ov.url, publicKey: KEY }));
+    expect(intoVersion.text).toContain(
+      'That’s a connection string from OpenAnnounce. Paste one from OpenVersion.',
+    );
+    const intoAnnounce = await put(
+      'openannounce',
+      makeConnectionString('openversion', { url: ov.url, publicKey: KEY }),
+    );
     expect(intoAnnounce.status).toBe(400);
-    expect(intoAnnounce.text).toContain('That’s a connection string from OpenVersion. Paste one from OpenAnnounce.');
+    expect(intoAnnounce.text).toContain(
+      'That’s a connection string from OpenVersion. Paste one from OpenAnnounce.',
+    );
   });
 
   it('UC-6/S1 one paste of an OpenAnnounce string connects it, and the web app gets it without a restart', async () => {
     const saved = await put(
       'openannounce',
-      makeConnectionString('openannounce', { url: oa.url, publicKey: FEED_KEY, signingSecret: SIGNING }),
+      makeConnectionString('openannounce', {
+        url: oa.url,
+        publicKey: FEED_KEY,
+        signingSecret: SIGNING,
+      }),
     );
     expect(saved.card).toMatchObject({ status: 'connected', hasSigningSecret: true });
     const client = await fetch(`${wiredBase}/api/client-config`);
@@ -340,8 +376,14 @@ describe('UC-5 and UC-6 connecting by pasting a connection string', () => {
     );
     expect(unknown.card.message).toContain('OpenAnnounce doesn’t recognise this public key');
 
-    const strict = await standInOpenAnnounce({ publicKey: FEED_KEY, allowedOrigins: ['https://else.example.com'] });
-    const blocked = await put('openannounce', makeConnectionString('openannounce', { url: strict.url, publicKey: FEED_KEY }));
+    const strict = await standInOpenAnnounce({
+      publicKey: FEED_KEY,
+      allowedOrigins: ['https://else.example.com'],
+    });
+    const blocked = await put(
+      'openannounce',
+      makeConnectionString('openannounce', { url: strict.url, publicKey: FEED_KEY }),
+    );
     await strict.close();
     expect(blocked.card.message).toContain(`Add ${PURPOSE} to allowed origins in OpenAnnounce`);
     expect(blocked.card.copy).toBe(PURPOSE);
@@ -349,9 +391,14 @@ describe('UC-5 and UC-6 connecting by pasting a connection string', () => {
 
   it('UC-6/S3 connected with no signing secret, the card says none is saved and nobody gets a token', async () => {
     await pool.query("DELETE FROM server_integrations WHERE kind = 'openannounce'");
-    const saved = await put('openannounce', makeConnectionString('openannounce', { url: oa.url, publicKey: FEED_KEY }));
+    const saved = await put(
+      'openannounce',
+      makeConnectionString('openannounce', { url: oa.url, publicKey: FEED_KEY }),
+    );
     expect(saved.card).toMatchObject({ status: 'connected', hasSigningSecret: false });
-    const token = await fetch(`${wiredBase}/api/openannounce-token`, { headers: { authorization: `Bearer ${ADMIN}` } });
+    const token = await fetch(`${wiredBase}/api/openannounce-token`, {
+      headers: { authorization: `Bearer ${ADMIN}` },
+    });
     expect(token.status).toBe(204);
   });
 
@@ -373,7 +420,9 @@ describe('UC-5 and UC-6 connecting by pasting a connection string', () => {
       const list = await fromEnv.inject({ method: 'GET', url: '/api/admin/integrations', headers });
       expect(list.body).not.toContain('sig_env_news_secret');
       for (const kind of ['openversion', 'openannounce']) {
-        expect(list.json()).toContainEqual(expect.objectContaining({ kind, status: 'set-by-server' }));
+        expect(list.json()).toContainEqual(
+          expect.objectContaining({ kind, status: 'set-by-server' }),
+        );
         const save = await fromEnv.inject({
           method: 'PUT',
           url: `/api/admin/integrations/${kind}`,
@@ -716,7 +765,7 @@ describe('OpenPurpose with groups and organizations', () => {
       return tools.map((x) => x.name);
     };
     const all = await names('');
-    expect(all).toHaveLength(30);
+    expect(all).toHaveLength(33);
     const read = await names('?tools=read');
     expect(read).toContain('get_context');
     expect(read).toContain('get_review');
@@ -892,7 +941,10 @@ describe('OpenPurpose with groups and organizations', () => {
       '- Paths: packages/lint/**',
     );
     // Nothing exists until a person approves it.
-    const before = await call('get_context', { remote_url: HTTPS_REMOTE, path: 'packages/lint/x.js' });
+    const before = await call('get_context', {
+      remote_url: HTTPS_REMOTE,
+      path: 'packages/lint/x.js',
+    });
     expect(before.text).not.toContain('Lint package');
 
     const ok = await api('POST', `/proposals/${p.id}/approve`, { body: 'Shared ESLint config.' });
@@ -906,12 +958,16 @@ describe('OpenPurpose with groups and organizations', () => {
       description: 'Shared ESLint config.',
       path_globs: ['packages/lint/**'],
     });
-    const after = await call('get_context', { remote_url: HTTPS_REMOTE, path: 'packages/lint/x.js' });
+    const after = await call('get_context', {
+      remote_url: HTTPS_REMOTE,
+      path: 'packages/lint/x.js',
+    });
     expect(after.text).toContain('Customer Portal › Lint package');
 
     const again = await call('create_scope', {
       name: 'Lint package',
       description: 'Again.',
+      paths: ['tools/lint/**'],
       reason: 'Forgot.',
       remote_url: HTTPS_REMOTE,
     });
@@ -959,7 +1015,8 @@ describe('OpenPurpose with groups and organizations', () => {
     const done = (await api('GET', `/proposals/${p.id}`)).data;
     const scope = (await api('GET', `/scopes/${done.result_scope_id}`)).data;
     expect(scope.description).toBe('The public docs.');
-    const ctx = (await call('get_context', { remote_url: HTTPS_REMOTE, path: 'site/index.mdx' })).text;
+    const ctx = (await call('get_context', { remote_url: HTTPS_REMOTE, path: 'site/index.mdx' }))
+      .text;
     expect(ctx).toContain('## Customer Portal › Docs site');
     expect(ctx).toContain('Write every page as MDX, never as HTML.');
     await client.close();
@@ -975,8 +1032,9 @@ describe('OpenPurpose with groups and organizations', () => {
     });
     const docId = /add_section\(document_id="([0-9a-f]{8})"\)/.exec(bare.text)?.[1];
     expect(docId).toBeDefined();
-    const empty = (await admin.call('get_context', { remote_url: HTTPS_REMOTE, path: 'infra/main.tf' }))
-      .text;
+    const empty = (
+      await admin.call('get_context', { remote_url: HTTPS_REMOTE, path: 'infra/main.tf' })
+    ).text;
     expect(empty).toContain(
       `> **Customer Portal › Infra applies here (path "infra/**") but has no rules yet.**`,
     );
@@ -986,13 +1044,443 @@ describe('OpenPurpose with groups and organizations', () => {
       if (x.slug === 'docs-site' || x.slug === 'infra') await api('DELETE', `/scopes/${x.id}`);
   });
 
+  it('lets agents correct and retire scopes, through proposals a person approves', async () => {
+    const admin = await mcp(ADMIN);
+    const made = await admin.call('create_scope', {
+      name: 'Mobile app',
+      description: 'The React Native app.',
+      paths: ['mobile/**'],
+      sections: [{ heading: 'Screens are functions', body: 'No class components.' }],
+      reason: 'Its own stack.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(made.text).toContain('Created scope `mobile-app`');
+    expect(made.text).toContain('Tell the user in one line');
+
+    // The same path again repeats a scope: refused, with the call that fixes the first one.
+    const dup = await admin.call('create_scope', {
+      name: 'Phone app',
+      description: 'Again.',
+      paths: ['mobile/**'],
+      reason: 'Again.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(dup.isError).toBe(true);
+    expect(dup.text).toContain('update_scope(scope="mobile-app")');
+
+    // The agent counts the files its paths match. 0 is refused where the count covers every
+    // repository the scope applies to: here one bound to this repository.
+    const { client, call } = await mcp(t.jonas);
+    const nothing = await call('create_scope', {
+      name: 'Mobile screens',
+      description: 'The screens.',
+      paths: ['mobile/screen/**'],
+      matching_files: 0,
+      this_repository_only: true,
+      reason: 'Screens have their own rules.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(nothing.isError).toBe(true);
+    expect(nothing.text).toContain("git ls-files -- 'mobile/screen/**' | wc -l");
+    // The project has a second repository, so a project-wide scope may match there: a note only.
+    const elsewhere = await admin.call('create_scope', {
+      name: 'Web client',
+      description: 'The web client.',
+      paths: ['web/**'],
+      matching_files: 0,
+      reason: 'Its own rules.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(elsewhere.isError).toBe(false);
+    expect(elsewhere.text).toContain('check that they match in the other repositories');
+    const scopeBySlug = async (slug: string) =>
+      (await api('GET', `/scopes?project_id=${projectId}`)).data.find((x: any) => x.slug === slug);
+    await api('DELETE', `/scopes/${(await scopeBySlug('web-client')).id}`);
+
+    // Scopes bound to different repositories may share a path: they never meet.
+    const repos = (await api('GET', `/projects/${projectId}`)).data.repositories;
+    const other = repos.find((x: any) => x.remote_key.endsWith('customer-portal-api'));
+    const apiWeb = await api('POST', '/scopes', {
+      project_id: projectId,
+      name: 'API web',
+      path_globs: ['web/**'],
+      repository_ids: [other.id],
+    });
+    const portalWeb = await admin.call('create_scope', {
+      name: 'Portal web',
+      description: 'The portal web folder.',
+      paths: ['web/**'],
+      matching_files: 3,
+      this_repository_only: true,
+      reason: 'Its own rules.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(portalWeb.isError).toBe(false);
+    expect(portalWeb.text).toContain('Created scope `portal-web`');
+    // Unbound, it would meet both.
+    const unbound = await admin.call('create_scope', {
+      name: 'Any web',
+      description: 'x',
+      paths: ['web/**'],
+      matching_files: 3,
+      reason: 'x',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(unbound.isError).toBe(true);
+    await api('DELETE', `/scopes/${apiWeb.data.id}`);
+    await api('DELETE', `/scopes/${(await scopeBySlug('portal-web')).id}`);
+
+    const uncounted = await admin.call('create_scope', {
+      name: 'Mobile tests',
+      description: 'The tests.',
+      paths: ['mobile/test/**'],
+      reason: 'Tests have their own rules.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(uncounted.text).toContain('send the count as matching_files');
+    await api('DELETE', `/scopes/${(await scopeBySlug('mobile-tests')).id}`);
+
+    // A narrower one is fine, with a note on how the two combine; pending ones aren't repeated.
+    const narrow = await call('create_scope', {
+      name: 'Mobile screens',
+      description: 'The screens.',
+      paths: ['mobile/screens/**'],
+      matching_files: 12,
+      reason: 'Screens have their own rules.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(narrow.text).toContain('It lies inside "Mobile app"');
+    expect(narrow.text).not.toContain('matching_files');
+    const twice = await call('create_scope', {
+      name: 'Screens',
+      description: 'The screens.',
+      paths: ['mobile/screens/**'],
+      reason: 'Again.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(twice.isError).toBe(true);
+    expect(twice.text).toContain('waits for review');
+
+    const listed = JSON.parse((await call('list_scopes', { project: 'customer-portal' })).text);
+    expect(listed.project.find((s: any) => s.slug === 'mobile-app')).toMatchObject({ rules: 1 });
+    expect(listed.pending).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'new_scope',
+          name: 'Mobile screens',
+          paths: ['mobile/screens/**'],
+        }),
+      ]),
+    );
+
+    // An agent's correction is a proposal; a second open change to the same scope is refused.
+    const wrong = await call('update_scope', {
+      scope: 'mobile-app',
+      paths: ['app/mobile/**'],
+      matching_files: 0,
+      reason: 'The app moved.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(wrong.isError).toBe(false);
+    expect(wrong.text).toContain('check that they match in the other repositories');
+    await api(
+      'POST',
+      `/proposals/${(await api('GET', '/proposals?status=pending')).data.find((x: any) => x.kind === 'edit_scope').id}/reject`,
+      { note: 'Wrong folder.' },
+    );
+    // Bound to this repository only, the count covers it all: refused.
+    const wrongHere = await call('update_scope', {
+      scope: 'mobile-app',
+      paths: ['app/mobile/**'],
+      matching_files: 0,
+      this_repository_only: true,
+      reason: 'The app moved.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(wrongHere.isError).toBe(true);
+    const upd = await call('update_scope', {
+      scope: 'mobile-app',
+      paths: ['apps/mobile/**'],
+      matching_files: 40,
+      reason: 'The app moved to apps/mobile.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(upd.text).toContain('Proposed changing scope `mobile-app`');
+    const ontoPending = await admin.call('create_scope', {
+      name: 'Apps mobile',
+      description: 'x',
+      paths: ['apps/mobile/**'],
+      matching_files: 40,
+      reason: 'x',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(ontoPending.isError).toBe(true);
+    expect(ontoPending.text).toContain('Mobile app (as changed by proposal');
+    const busy = await call('archive_scope', {
+      scope: 'mobile-app',
+      reason: 'Gone.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(busy.isError).toBe(true);
+    expect(busy.text).toContain('already has an open proposal');
+    const edit = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'edit_scope',
+    );
+    expect(edit.change_spec).toMatchObject({
+      fields: ['path_globs'],
+      path_globs: ['apps/mobile/**'],
+    });
+    const editReview = (await call('get_review', { proposal_id: edit.id })).text;
+    expect(editReview).toContain('- Paths: apps/mobile/**');
+    expect(editReview).toContain(': 40');
+    expect((await api('POST', `/proposals/${edit.id}/approve`, {})).status).toBe(200);
+    const moved = await call('get_context', {
+      remote_url: HTTPS_REMOTE,
+      path: 'apps/mobile/App.tsx',
+    });
+    expect(moved.text).toContain('Customer Portal › Mobile app');
+    expect(moved.text).toContain('Screens are functions');
+
+    // Archiving: it stops applying, its documents are disabled, and a person can bring both back.
+    const arch = await call('archive_scope', {
+      scope: 'mobile-app',
+      reason: 'The app was retired.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(arch.text).toContain('Proposed archiving scope `mobile-app`');
+    const ap = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'archive_scope',
+    );
+    const revise = await call('revise_proposal', { proposal_id: ap.id, body: 'x', note: 'x' });
+    expect(revise.isError).toBe(true);
+    expect((await api('POST', `/proposals/${ap.id}/approve`, {})).status).toBe(200);
+    const scopeId = ap.scope_id;
+    const gone = (await api('GET', `/scopes/${scopeId}`)).data;
+    expect(gone.archived_at).toBeTruthy();
+    expect(gone.documents.every((d: any) => d.disabled_at)).toBe(true);
+    const after = await call('get_context', {
+      remote_url: HTTPS_REMOTE,
+      path: 'apps/mobile/App.tsx',
+    });
+    expect(after.text).not.toContain('Mobile app');
+    expect(
+      JSON.parse((await call('list_scopes', { project: 'customer-portal' })).text).project.map(
+        (s: any) => s.slug,
+      ),
+    ).not.toContain('mobile-app');
+    const missing = await call('update_scope', {
+      scope: 'mobile-app',
+      name: 'X',
+      reason: 'x',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(missing.isError).toBe(true);
+    const sameName = await call('create_scope', {
+      name: 'Mobile app',
+      description: 'Again.',
+      stacks: ['react-native'],
+      reason: 'x',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(sameName.isError).toBe(true);
+    expect(sameName.text).toContain('was archived');
+
+    // Archiving twice at once: one wins, the other changes nothing, and restore brings all back.
+    expect((await api('POST', `/scopes/${scopeId}/restore`, {})).status).toBe(200);
+    const twiceAtOnce = await Promise.all([
+      api('POST', `/scopes/${scopeId}/archive`, {}),
+      api('POST', `/scopes/${scopeId}/archive`, {}),
+    ]);
+    expect(twiceAtOnce.map((x) => x.status).sort()).toEqual([200, 409]);
+    const back = await api('POST', `/scopes/${scopeId}/restore`, {});
+    expect(back.status).toBe(200);
+    expect(back.data.archived_at).toBeNull();
+    expect(
+      (await api('GET', `/scopes/${scopeId}`)).data.documents.every((d: any) => !d.disabled_at),
+    ).toBe(true);
+    expect(
+      (await call('get_context', { remote_url: HTTPS_REMOTE, path: 'apps/mobile/App.tsx' })).text,
+    ).toContain('Screens are functions');
+
+    // A proposal that binds the scope to a repository removed since can't be approved: it would
+    // otherwise make the scope apply to every repository of the project.
+    const TEMP_REMOTE = 'https://dev.azure.com/acme/Platform/_git/customer-portal-tmp';
+    const temp = (
+      await api('POST', `/projects/${projectId}/repositories`, { remote_url: TEMP_REMOTE })
+    ).data;
+    const bind = await call('update_scope', {
+      scope: 'mobile-app',
+      this_repository_only: true,
+      reason: 'Only the temp repository has it.',
+      remote_url: TEMP_REMOTE,
+    });
+    expect(bind.text).toContain('Proposed changing scope `mobile-app`');
+    const bp = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'edit_scope',
+    );
+    await api('DELETE', `/repositories/${temp.id}`);
+    expect((await api('POST', `/proposals/${bp.id}/approve`, {})).status).toBe(409);
+    expect((await api('GET', `/scopes/${scopeId}`)).data.repository_ids).toEqual([]);
+    await api('POST', `/proposals/${bp.id}/reject`, { note: 'Repository is gone.' });
+
+    const open = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'new_scope' && x.heading === 'Mobile screens',
+    );
+    await api('POST', `/proposals/${open.id}/reject`, { note: 'Not now.' });
+    await api('DELETE', `/scopes/${scopeId}`);
+    await client.close();
+    await admin.client.close();
+  });
+
+  it('lets agents change a project summary, which otherwise follows the purpose', async () => {
+    const created = await api('POST', '/projects', {
+      organization_id: o.logistics,
+      name: 'Route Planner',
+      purpose: 'Plans **delivery routes** for drivers. It runs every night.',
+    });
+    expect(created.data).toMatchObject({
+      summary: 'Plans delivery routes for drivers.',
+      summary_auto: true,
+    });
+    const id = created.data.id;
+    const { client, call } = await mcp(t.jonas);
+    const ctx = (await call('get_context', { project: 'route-planner', path: '.' })).text;
+    expect(ctx).toContain('- Summary: Plans delivery routes for drivers. (from the purpose)');
+    expect(ctx).toContain('## Gaps you can fill');
+    expect(ctx).toContain('No Glossary yet');
+    expect(ctx).toContain('propose_document(kind="business_logic"');
+
+    // Editing the purpose moves a summary nobody set by hand along with it.
+    const purpose = /#### What this project does {2}`\[s:([0-9a-f]{8})/.exec(ctx)?.[1];
+    expect(purpose).toBeDefined();
+    const admin = await mcp(ADMIN);
+    await admin.call('update_section', {
+      section_id: purpose,
+      body: 'Plans routes for vans and bikes. Runs nightly.',
+      reason: 'Bikes too.',
+    });
+    expect((await api('GET', `/projects/${id}`)).data.summary).toBe(
+      'Plans routes for vans and bikes.',
+    );
+
+    // Archiving, restoring, disabling and enabling the purpose all keep the summary in step.
+    const summaryNow = async () => (await api('GET', `/projects/${id}`)).data.summary;
+    const full = (await api('GET', `/sections/${purpose}`)).data;
+    expect((await api('POST', `/sections/${full.id}/archive`, {})).status).toBe(200);
+    expect(await summaryNow()).toBe('');
+    expect((await api('POST', `/sections/${full.id}/restore`, {})).status).toBe(200);
+    expect(await summaryNow()).toBe('Plans routes for vans and bikes.');
+    await api('PATCH', `/documents/${full.document_id}`, { disabled: true });
+    expect(await summaryNow()).toBe('');
+    await api('PATCH', `/documents/${full.document_id}`, { disabled: false });
+    expect(await summaryNow()).toBe('Plans routes for vans and bikes.');
+    // A rename from the settings form sends the summary it shows: it keeps following the purpose.
+    const renamed = await api('PATCH', `/projects/${id}`, {
+      name: 'Route Planner',
+      summary: 'Plans routes for vans and bikes.',
+    });
+    expect(renamed.data.summary_auto).toBe(true);
+
+    // An agent proposes a summary and a name; a person approves; then it stays put.
+    const prop = await call('update_project', {
+      project: 'route-planner',
+      name: 'Route planner',
+      summary: 'Plans the nightly delivery routes for vans and bikes.',
+      reason: 'Say when and for whom.',
+    });
+    expect(prop.text).toContain('Proposed changing project "Route Planner"');
+    expect(prop.text).toContain('OpenPurpose Inbox');
+    const again = await call('update_project', {
+      project: 'route-planner',
+      summary: 'x',
+      reason: 'x',
+    });
+    expect(again.isError).toBe(true);
+    const ep = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'edit_project',
+    );
+    expect(ep).toMatchObject({ project_id: id, heading: 'Route planner' });
+    expect((await call('get_review', { proposal_id: ep.id })).text).toContain('new summary');
+    expect((await api('POST', `/proposals/${ep.id}/approve`, {})).status).toBe(200);
+    const approved = (await api('GET', `/projects/${id}`)).data;
+    expect(approved).toMatchObject({
+      name: 'Route planner',
+      summary: 'Plans the nightly delivery routes for vans and bikes.',
+      summary_auto: false,
+    });
+    await admin.call('update_section', {
+      section_id: purpose,
+      body: 'Something else.',
+      reason: 'x',
+    });
+    expect((await api('GET', `/projects/${id}`)).data.summary).toBe(
+      'Plans the nightly delivery routes for vans and bikes.',
+    );
+
+    // An empty summary follows the purpose again; an editor's change applies right away.
+    const reset = await admin.call('update_project', {
+      project: 'logistics/route-planner',
+      summary: '',
+      reason: 'x',
+    });
+    expect(reset.text).toContain('following the purpose');
+    expect((await api('GET', `/projects/${id}`)).data.summary).toBe('Something else.');
+
+    // A proposal that changes only the websites still takes a summary the reviewer writes in.
+    const sites = await call('update_project', {
+      project: 'route-planner',
+      websites: [{ label: 'Docs', url: 'https://routes.example.com' }],
+      reason: 'The docs site.',
+    });
+    expect(sites.isError).toBe(false);
+    const sp = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'edit_project',
+    );
+    expect(sp.change_spec.fields).toEqual(['websites']);
+    expect(
+      (await api('POST', `/proposals/${sp.id}/approve`, { body: 'Routes for every van.' })).status,
+    ).toBe(200);
+    expect((await api('GET', `/projects/${id}`)).data).toMatchObject({
+      summary: 'Routes for every van.',
+      websites: [{ label: 'Docs', url: 'https://routes.example.com' }],
+    });
+
+    // create_project takes its own summary and says what to do next.
+    const fresh = await call('create_project', {
+      name: 'Depot Scanner',
+      summary: 'Scans parcels at the depot.',
+      purpose: 'Scans parcels as they arrive.',
+    });
+    expect(fresh.text).toContain('.openpurpose.json');
+    const scanner = (await api('GET', '/projects?q=depot')).data.find(
+      (x: any) => x.slug === 'depot-scanner',
+    );
+    expect(scanner).toMatchObject({ summary: 'Scans parcels at the depot.', summary_auto: false });
+
+    // Without a summary, it follows the purpose.
+    await call('create_project', { name: 'Yard Map', purpose: 'Maps the yard. Updated hourly.' });
+    const yard = (await api('GET', '/projects?q=yard')).data.find(
+      (x: any) => x.slug === 'yard-map',
+    );
+    expect(yard).toMatchObject({ summary: 'Maps the yard.', summary_auto: true });
+
+    await api('DELETE', `/projects/${yard.id}`);
+    await api('DELETE', `/projects/${scanner.id}`);
+    await api('DELETE', `/projects/${id}`);
+    await client.close();
+    await admin.client.close();
+  });
+
   it('lets agents propose a document with its first sections, which a person creates by approving', async () => {
     const { client, call } = await mcp(t.jonas);
     const r = await call('propose_document', {
       title: 'Portal glossary',
       kind: 'glossary',
       sections: [
-        { heading: 'Order', body: 'What a customer buys.\n\n### Not a quote\n\nQuotes are separate.' },
+        {
+          heading: 'Order',
+          body: 'What a customer buys.\n\n### Not a quote\n\nQuotes are separate.',
+        },
         { heading: 'Quote', body: 'A price offer.' },
       ],
       reason: 'New project: the terms are only in the README.',
@@ -1073,7 +1561,9 @@ describe('OpenPurpose with groups and organizations', () => {
       ['Quote', 'open'],
       ['Invoice', 'open'],
     ]);
-    expect(doc.sections[0].body).toBe('What a customer buys.\n\n### Not a quote\n\nQuotes are separate.');
+    expect(doc.sections[0].body).toBe(
+      'What a customer buys.\n\n### Not a quote\n\nQuotes are separate.',
+    );
 
     // The context shows the document's id, and add_section takes it.
     const d8 = done.document_id.slice(0, 8);
@@ -1102,9 +1592,15 @@ describe('OpenPurpose with groups and organizations', () => {
       title: 'Runbook',
     });
     expect(runbook.status).toBe(201);
-    const empty = await call('get_context', { remote_url: HTTPS_REMOTE, path: 'src/app.ts' });
-    expect(empty.text).toContain('## Empty documents');
-    expect(empty.text).toContain(`Runbook \`[d:${runbook.data.id.slice(0, 8)} · propose]\``);
+    const empty = await call('get_context', { remote_url: HTTPS_REMOTE, path: '.' });
+    expect(empty.text).toContain('## Gaps you can fill');
+    expect(empty.text).toContain(
+      `Runbook \`[d:${runbook.data.id.slice(0, 8)} · propose]\` is empty.** Fix: \`add_section(document_id="${runbook.data.id.slice(0, 8)}")\``,
+    );
+    // Working on code, the gaps are only counted, so they don't pull the agent off its task.
+    const busy = await call('get_context', { remote_url: HTTPS_REMOTE, path: 'src/app.ts' });
+    expect(busy.text).not.toContain('## Gaps you can fill');
+    expect(busy.text).toMatch(/gaps? you could fill in OpenPurpose/);
     await client.close();
 
     // An editor's token creates it right away.
@@ -1133,7 +1629,11 @@ describe('OpenPurpose with groups and organizations', () => {
       (await api('POST', `/documents/${docId}/sections`, { heading, body: `About ${heading}.` }))
         .data.section;
     const doc = (
-      await api('POST', '/documents', { project_id: projectId, kind: 'reference', title: 'Counted' })
+      await api('POST', '/documents', {
+        project_id: projectId,
+        kind: 'reference',
+        title: 'Counted',
+      })
     ).data;
     await add(doc.id, 'One');
     const two = await add(doc.id, 'Two');
@@ -1184,8 +1684,13 @@ describe('OpenPurpose with groups and organizations', () => {
         )
       ).data;
     const section = async (docId: string, heading: string, mode: string) =>
-      (await api('POST', `/documents/${docId}/sections`, { heading, body: `About ${heading}.`, mode }))
-        .data.section;
+      (
+        await api('POST', `/documents/${docId}/sections`, {
+          heading,
+          body: `About ${heading}.`,
+          mode,
+        })
+      ).data.section;
     const notes = await doc('Portal notes', 'propose');
     const handbook = await doc('Portal handbook', 'open');
     const frozen = await doc('Portal policies', 'locked');
@@ -1225,16 +1730,16 @@ describe('OpenPurpose with groups and organizations', () => {
     // Archived: agents no longer get it, people see it under the document and can restore it.
     expect(await ctx()).not.toContain('Old deploy steps');
     expect((await call('read_section', { section_id: s8(stale) })).text).toContain('is archived');
-    expect((await call('search', { query: 'deploy steps' })).text).not.toContain('Old deploy steps');
+    expect((await call('search', { query: 'deploy steps' })).text).not.toContain(
+      'Old deploy steps',
+    );
     let page = (await api('GET', `/documents/${notes.id}`)).data;
     expect(page.sections.map((x: any) => x.heading)).not.toContain('Old deploy steps');
-    expect(page.archived_sections).toMatchObject([
-      { id: stale.id, archived_by_name: 'Admin' },
-    ]);
+    expect(page.archived_sections).toMatchObject([{ id: stale.id, archived_by_name: 'Admin' }]);
     expect((await api('PATCH', `/sections/${stale.id}`, { body: 'New.' })).status).toBe(409);
-    expect((await api('POST', `/sections/${stale.id}/restore`, {}, { token: t.anders })).status).toBe(
-      403,
-    );
+    expect(
+      (await api('POST', `/sections/${stale.id}/restore`, {}, { token: t.anders })).status,
+    ).toBe(403);
     expect((await api('POST', `/sections/${stale.id}/restore`, {})).data.archived_at).toBeNull();
     expect(await ctx()).toContain('Old deploy steps');
     // Only archived sections can be deleted for good.
@@ -1459,7 +1964,9 @@ describe('OpenPurpose with groups and organizations', () => {
             if (e.kind !== 'link' || (e.source !== p.id && e.target !== p.id)) return [];
             const other = byId.get(e.source === p.id ? e.target : e.source);
             if (!other || other.type === 'group' || other.type === 'organization') return [];
-            return [{ node: other, direction: e.source === p.id ? 'uses' : 'used_by', refs: e.refs }];
+            return [
+              { node: other, direction: e.source === p.id ? 'uses' : 'used_by', refs: e.refs },
+            ];
           });
           const got = await relatedTo(db, access, p.project_id ?? '');
           expect(sorted(got)).toEqual(sorted(expected));
@@ -2310,7 +2817,7 @@ definitions:`,
     await expect(
       withScope(pool, { groupId: g2.data.group.id }, (c) =>
         c
-          .query('UPDATE projects SET name = \'hijacked\' WHERE id = $1 RETURNING id', [projectId])
+          .query("UPDATE projects SET name = 'hijacked' WHERE id = $1 RETURNING id", [projectId])
           .then((r) => r.rowCount),
       ),
     ).resolves.toBe(0);
@@ -2404,7 +2911,7 @@ definitions:`,
     expect(section.daily).toHaveLength(28);
 
     // Row-level security keeps the log inside the group.
-    const other = (await pool.query('SELECT id FROM groups WHERE slug <> \'acme-group\' LIMIT 1'))
+    const other = (await pool.query("SELECT id FROM groups WHERE slug <> 'acme-group' LIMIT 1"))
       .rows[0].id;
     for (const table of ['agent_requests', 'section_reads']) {
       const count = (groupId: string | null) =>
@@ -2579,7 +3086,7 @@ definitions:`,
 
     // Pretend the document, and tracking, started 40 days ago, and nobody has read it since.
     await withScope(pool, { groupId: null, bypass: true }, async (c) => {
-      await c.query('UPDATE documents SET created_at = now() - interval \'40 days\' WHERE id = $1', [
+      await c.query("UPDATE documents SET created_at = now() - interval '40 days' WHERE id = $1", [
         doc.id,
       ]);
       await c.query(
@@ -3043,8 +3550,7 @@ definitions:`,
     expect(
       (await jonas.call('dismiss_finding', { id: backendId, reason: 'Again' })).text,
     ).toContain('already dismissed');
-    const dismissed = (await api('GET', `/findings?project_id=${projectId}&status=dismissed`))
-      .data;
+    const dismissed = (await api('GET', `/findings?project_id=${projectId}&status=dismissed`)).data;
     expect(dismissed[0]).toMatchObject({
       status_note: 'Exports are paged since v2, so a large month never runs in one request.',
       status_by_name: 'Agent Jonas',
@@ -3112,20 +3618,30 @@ definitions:`,
     expect((await api('PUT', `/projects/${projectId}/websites`, { websites: many })).status).toBe(
       400,
     );
-    for (const path of [`/projects/${projectId}/websites`, `/organizations/${o.logistics}/websites`])
+    for (const path of [
+      `/projects/${projectId}/websites`,
+      `/organizations/${o.logistics}/websites`,
+    ])
       expect((await api('PUT', path, { websites: [] }, { token: t.anders })).status).toBe(403);
     // Payments' admin can't touch Logistics, and doesn't see its websites without read access.
     expect(
-      (await api('PUT', `/organizations/${o.logistics}/websites`, { websites: [] }, { token: t.ida }))
-        .status,
+      (
+        await api(
+          'PUT',
+          `/organizations/${o.logistics}/websites`,
+          { websites: [] },
+          { token: t.ida },
+        )
+      ).status,
     ).toBe(403);
     const seen = (await api('GET', '/me', undefined, { token: t.ida })).data.organizations.find(
       (x: any) => x.id === o.logistics,
     );
     if (seen && !seen.readable) expect(seen.websites).toEqual([]);
     // Another workspace can't see them.
-    const olga = (await api('GET', '/organizations', undefined, { token: ADMIN, group: 'other-corp' }))
-      .data;
+    const olga = (
+      await api('GET', '/organizations', undefined, { token: ADMIN, group: 'other-corp' })
+    ).data;
     expect(JSON.stringify(olga)).not.toContain('staging.portal');
 
     // Agents get them, organization first.
@@ -3184,7 +3700,12 @@ definitions:`,
     expect(file.documents.every((d: any) => d.organization === o.logistics)).toBe(true);
     expect(file.proposals.length).toBeGreaterThan(0);
     expect(file.api_specs.length).toBeGreaterThan(0);
-    expect(file.findings.map((f: any) => f.status).sort()).toEqual(['ask_later', 'new', 'solved', 'todo']);
+    expect(file.findings.map((f: any) => f.status).sort()).toEqual([
+      'ask_later',
+      'new',
+      'solved',
+      'todo',
+    ]);
     expect(file.people.map((p: any) => p.name)).toContain('Anders H.');
     const sections = file.documents.flatMap((d: any) => d.sections).length;
 
@@ -3420,9 +3941,9 @@ definitions:`,
     const merged = await api('POST', '/import', { file, organizations: intoCopy });
     expect(merged.status).toBe(201);
     expect(merged.data.counts.findings).toBe(0);
-    expect(
-      (await api('GET', `/findings?organization_id=${copyId}&status=all`)).data.length,
-    ).toBe(file.findings.length);
+    expect((await api('GET', `/findings?organization_id=${copyId}&status=all`)).data.length).toBe(
+      file.findings.length,
+    );
   });
 
   it('imports findings filed under an organization scope, not under another project’s', async () => {
@@ -3573,8 +4094,7 @@ definitions:`,
       organization_id: o.logistics,
     });
     const mona = created.data.actor.id as string;
-    const member = async () =>
-      (await api('GET', '/members')).data.find((m: any) => m.id === mona);
+    const member = async () => (await api('GET', '/members')).data.find((m: any) => m.id === mona);
     expect((await member()).permissions).toMatchObject({
       review: 'edit_modes',
       accept_findings: false,
@@ -3855,7 +4375,11 @@ describe('sign-up and sign-in through a provider', () => {
     return { token: swapped.data.token };
   }
 
-  const person = (subject: string, name: string, email = `${subject}@example.com`): ExternalIdentity => ({
+  const person = (
+    subject: string,
+    name: string,
+    email = `${subject}@example.com`,
+  ): ExternalIdentity => ({
     provider: 'fake',
     subject,
     name,
@@ -3877,9 +4401,12 @@ describe('sign-up and sign-in through a provider', () => {
   }
 
   const firstOrg = async () =>
-    (await call('GET', '/me', undefined, ADMIN)).data.organizations[0] as { id: string; name: string };
+    (await call('GET', '/me', undefined, ADMIN)).data.organizations[0] as {
+      id: string;
+      name: string;
+    };
 
-  it('offers the provider\'s methods and starts a sign-in', async () => {
+  it("offers the provider's methods and starts a sign-in", async () => {
     expect((await call('GET', '/auth/config')).data).toEqual({
       signup: 'off',
       methods: [{ kind: 'magic_link' }, { kind: 'oauth', provider: 'github', label: 'GitHub' }],
@@ -3890,7 +4417,8 @@ describe('sign-up and sign-in through a provider', () => {
     });
     expect(github.headers.get('set-cookie')).toMatch(/op_auth_verifier=pkce-verifier;.*HttpOnly/);
     expect(github.data).toEqual({
-      redirect: 'https://fake.example/authorize?redirect_to=https://purpose.example.com/api/auth/callback',
+      redirect:
+        'https://fake.example/authorize?redirect_to=https://purpose.example.com/api/auth/callback',
       email_sent: false,
     });
     const link = await call('POST', '/auth/start', {
@@ -3898,7 +4426,9 @@ describe('sign-up and sign-in through a provider', () => {
       email: 'start@example.com',
     });
     expect(link.data).toEqual({ redirect: null, email_sent: true });
-    expect((await call('POST', '/auth/start', { method: { kind: 'magic_link' } })).status).toBe(400);
+    expect((await call('POST', '/auth/start', { method: { kind: 'magic_link' } })).status).toBe(
+      400,
+    );
     expect(
       (await call('POST', '/auth/start', { method: { kind: 'oauth', provider: 'gitlab' } })).status,
     ).toBe(400);
@@ -3947,11 +4477,17 @@ describe('sign-up and sign-in through a provider', () => {
       signup: 'pending',
     });
 
-    const ok = await call('POST', `/signups/${maja.id}/approve`, { workspace: 'Berg Studio' }, ADMIN);
+    const ok = await call(
+      'POST',
+      `/signups/${maja.id}/approve`,
+      { workspace: 'Berg Studio' },
+      ADMIN,
+    );
     expect(ok.status).toBe(200);
     expect(ok.data.group).toMatchObject({ name: 'Berg Studio', slug: 'berg-studio' });
-    expect((await call('POST', `/signups/${maja.id}/approve`, { workspace: 'Again' }, ADMIN)).status)
-      .toBe(409);
+    expect(
+      (await call('POST', `/signups/${maja.id}/approve`, { workspace: 'Again' }, ADMIN)).status,
+    ).toBe(409);
 
     // The same session now reaches the new workspace, as its admin.
     const me = await call('GET', '/me', undefined, token);
@@ -4000,9 +4536,7 @@ describe('sign-up and sign-in through a provider', () => {
 
   it('gives people with the same name who sign up at once a workspace each', async () => {
     config.auth.signup = 'open';
-    const signups = await Promise.all(
-      [1, 2, 3, 4].map((i) => signIn(person(`kari${i}`, 'Kari'))),
-    );
+    const signups = await Promise.all([1, 2, 3, 4].map((i) => signIn(person(`kari${i}`, 'Kari'))));
     const groups = await Promise.all(
       signups.map(async ({ token }) => (await call('GET', '/me', undefined, token)).data.group),
     );
@@ -4043,8 +4577,9 @@ describe('sign-up and sign-in through a provider', () => {
     expect(me.status).toBe(200);
     expect(me.data.actor.id).toBe(added.data.actor.id);
     // The link works once.
-    expect(await openInvite(person('sofie-sb', 'Sofie Lund', 'sofie@example.com'), sent.callbackUrl))
-      .toEqual({ error: 'other-browser' });
+    expect(
+      await openInvite(person('sofie-sb', 'Sofie Lund', 'sofie@example.com'), sent.callbackUrl),
+    ).toEqual({ error: 'other-browser' });
   });
 
   it('links a new identity to the person with the same verified email (finding 36c69085)', async () => {
@@ -4058,7 +4593,10 @@ describe('sign-up and sign-in through a provider', () => {
     );
     // An unverified email links to nobody, so with sign-up off it gets no account.
     expect(
-      await signIn({ ...person('nils-unverified', 'Mallory', 'nils@example.com'), emailVerified: false }),
+      await signIn({
+        ...person('nils-unverified', 'Mallory', 'nils@example.com'),
+        emailVerified: false,
+      }),
     ).toEqual({ error: 'no-account' });
     // GitHub with the verified address joins the account the admin made.
     const { token } = await signIn(person('nils-github', 'Nils', 'NILS@example.com'));
@@ -4135,18 +4673,33 @@ describe('sign-up and sign-in through a provider', () => {
     // Sofie is a viewer there.
     const { token: viewer } = await signIn(person('sofie-sb', 'Sofie Lund', 'sofie@example.com'));
     expect(
-      (await call('POST', '/members/invite', { email: 'x@example.com', organization_id: org.id }, viewer))
-        .status,
+      (
+        await call(
+          'POST',
+          '/members/invite',
+          { email: 'x@example.com', organization_id: org.id },
+          viewer,
+        )
+      ).status,
     ).toBe(403);
     expect(
-      (await call('POST', '/members/invite', { email: 'not an email', organization_id: org.id }, ADMIN))
-        .status,
+      (
+        await call(
+          'POST',
+          '/members/invite',
+          { email: 'not an email', organization_id: org.id },
+          ADMIN,
+        )
+      ).status,
     ).toBe(400);
   });
 
   it('sends a magic link to someone an admin added, even with sign-up off', async () => {
     config.auth.signup = 'off';
-    await call('POST', '/auth/start', { method: { kind: 'magic_link' }, email: 'nils@example.com' });
+    await call('POST', '/auth/start', {
+      method: { kind: 'magic_link' },
+      email: 'nils@example.com',
+    });
     expect(starts.at(-1)).toMatchObject({ email: 'nils@example.com', allowNewUser: true });
     await call('POST', '/auth/start', { method: { kind: 'magic_link' }, email: 'who@example.com' });
     expect(starts.at(-1)).toMatchObject({ email: 'who@example.com', allowNewUser: false });
@@ -4157,7 +4710,12 @@ describe('sign-up and sign-in through a provider', () => {
     const { token } = await signIn(person('pia', 'Pia', 'pia@example.com'));
     expect((await call('GET', '/auth/status', undefined, token)).data.signup).toBe('pending');
     const org = await firstOrg();
-    await call('POST', '/members/invite', { email: 'pia@example.com', organization_id: org.id }, ADMIN);
+    await call(
+      'POST',
+      '/members/invite',
+      { email: 'pia@example.com', organization_id: org.id },
+      ADMIN,
+    );
     expect((await call('GET', '/auth/status', undefined, token)).data.signup).toBe('approved');
     expect((await call('GET', '/me', undefined, token)).status).toBe(200);
   });
@@ -4211,7 +4769,7 @@ describe('upgrade from v1', () => {
       project: (await q.query('SELECT organization_id IS NOT NULL AS ok FROM projects')).rows[0].ok,
       oldDoc: (
         await q.query(
-          'SELECT organization_id IS NOT NULL AS ok FROM documents WHERE title = \'Old guidelines\'',
+          "SELECT organization_id IS NOT NULL AS ok FROM documents WHERE title = 'Old guidelines'",
         )
       ).rows[0].ok,
       groupDocs: (

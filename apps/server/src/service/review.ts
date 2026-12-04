@@ -18,6 +18,7 @@ import {
   insertRevision,
   isOpen,
   resolveProposalRef,
+  withTextFields,
 } from './proposals.js';
 import type { Proposal } from './types.js';
 import type {
@@ -296,8 +297,14 @@ export async function reviseProposal(
     if (p.kind === 'new_document') documentSections(input.body);
     if (p.kind === 'new_scope') scopeText(input.body);
     const revision = await insertRevision(c, a, p, heading, input.body, input.note ?? '');
+    const spec = withTextFields(p, heading !== p.heading, input.body !== p.body);
+    if (spec !== p.change_spec)
+      await c.query('UPDATE proposals SET change_spec = $2::jsonb WHERE id = $1', [
+        p.id,
+        JSON.stringify(spec),
+      ]);
     if (p.status === 'changes_requested' && isAuthor(a, p)) {
-      await c.query('UPDATE proposals SET status = \'pending\' WHERE id = $1', [p.id]);
+      await c.query("UPDATE proposals SET status = 'pending' WHERE id = $1", [p.id]);
     }
     await addEvent(c, a, p.id, 'revised', revision, input.note ?? '');
     for (const t of input.resolve ?? []) {
@@ -313,6 +320,10 @@ export async function reviseProposal(
 
 /** Archive and move proposals hold a copy of the section for review only: nothing to revise. */
 function assertHasText(p: Pick<Proposal, 'kind'>): void {
+  if (p.kind === 'archive_scope')
+    throw badRequest(
+      'This proposal archives a scope and has no text to revise. Answer the reviewer with reply_to_review.',
+    );
   if (p.kind === 'archive_section' || p.kind === 'move_section')
     throw badRequest(
       `This proposal ${p.kind === 'archive_section' ? 'archives' : 'moves'} a section and has no text to revise. Answer the reviewer with reply_to_review.`,
@@ -402,7 +413,7 @@ export async function requestChanges(
     if (!canReview(a, p)) throw forbidden('Only reviewers can request changes');
     if (!isOpen(p.status)) throw new AppError('conflict', `Proposal is already ${p.status}`);
     await c.query(
-      'UPDATE proposals SET status = \'changes_requested\', updated_at = now() WHERE id = $1',
+      "UPDATE proposals SET status = 'changes_requested', updated_at = now() WHERE id = $1",
       [p.id],
     );
     await addEvent(c, a, p.id, 'changes_requested', p.revision, note.trim());
@@ -461,7 +472,45 @@ export function renderReviewForAgent(
   out.push(`- Kind: ${p.kind.replace('_', ' ')}`);
   const spec = p.scope_spec;
   const doc = p.document_spec;
-  if (p.kind === 'archive_section' || p.kind === 'move_section') {
+  const change = p.change_spec;
+  const counted = p.context.matching_files;
+  const matching =
+    typeof counted === 'number'
+      ? [
+          `- Files its paths match in ${typeof p.context.remote === 'string' ? p.context.remote : 'the repository'}: ${counted}`,
+        ]
+      : [];
+  if (p.kind === 'edit_project') {
+    const f = new Set(change?.fields ?? []);
+    out.push(
+      `- Changes the project's ${[...f].join(', ') || 'name and summary'}`,
+      `- Name: ${p.heading}`,
+      ...(change?.websites
+        ? [`- Websites: ${change.websites.map((w) => w.url).join(', ') || 'none'}`]
+        : []),
+      '- The text is the new summary: one sentence other agents see in project lists.',
+    );
+  } else if (p.kind === 'edit_scope') {
+    const list = (xs: string[] | undefined) => (xs?.length ? xs.join(', ') : 'any');
+    const f = new Set(change?.fields ?? []);
+    out.push(
+      `- Changes the scope's ${[...f].join(', ')}`,
+      `- Name: ${p.heading}`,
+      ...(f.has('path_globs') ? [`- Paths: ${list(change?.path_globs)}`] : []),
+      ...(f.has('stacks') ? [`- Stacks: ${list(change?.stacks)}`] : []),
+      ...(f.has('repository_ids')
+        ? [`- Repositories: ${change?.repository_ids?.length ?? 0}`]
+        : []),
+      ...matching,
+      '- The text is its description.',
+    );
+  } else if (p.kind === 'archive_scope') {
+    out.push(
+      `- Scope: ${p.heading}`,
+      '- Archives the scope: it stops applying and its documents are disabled, until a person restores it.',
+      '- The text below is its description, for reference. It cannot be revised.',
+    );
+  } else if (p.kind === 'archive_section' || p.kind === 'move_section') {
     out.push(
       `- Section: ${p.heading}${p.section_id ? ` \`[s:${p.section_id.slice(0, 8)}]\`` : ''}`,
       p.kind === 'archive_section'
@@ -483,6 +532,7 @@ export function renderReviewForAgent(
       `- Slug: ${spec.slug}`,
       `- Paths: ${list(spec.path_globs)}`,
       `- Stacks: ${list(spec.stacks)}`,
+      ...matching,
       '- The text is its description; each "## " line after it starts one of its first guidelines.',
     );
   } else {
