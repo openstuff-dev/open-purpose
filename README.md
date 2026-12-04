@@ -400,20 +400,27 @@ plan, and suggests a scope with its first rules for each part of the code that h
 own. `list_scopes` shows which stacks the organization's projects share (agents report them with
 every `get_context`), so it also suggests organization scopes for rules several projects follow.
 
+Content drifts. Ask your agent to "tidy OpenPurpose for this project": the
+[`tidy-context`](agent/skills/tidy-context/SKILL.md) skill compares the rules with the code, shows
+you a plan, then archives duplicates and outdated rules, moves misfiled ones, corrects or retires
+scopes and refreshes the project summary.
+
 ### MCP tools
 
 | Tool | What it does |
 |---|---|
-| `get_context` | The rules for a repo + path + manifest, from workspace to scope, with document and section ids and modes, and the empty documents agents can fill |
+| `get_context` | The rules for a repo + path + manifest, from workspace to scope, with document and section ids and modes. With `path: "."` or a setup task it lists the **gaps you can fill** (no purpose, no summary, no glossary, a folder with its own manifest and no scope, empty documents), each with the call that fills it; otherwise it only counts them |
 | `propose_learning` | File a correction as a learning under the most specific matching scope (or `level`: project, organization, workspace) |
-| `create_scope` | Suggest a scope for a part of the project (paths, stacks, one repository) or a kind of code across the organization; a person approves it, editors' tokens create it right away |
+| `create_scope` | Suggest a scope for a part of the project (paths, stacks, one repository) or a kind of code across the organization; a person approves it, editors' tokens create it right away. Refused when a scope or pending proposal already covers the same path or stack |
+| `update_scope`, `archive_scope` | Correct a scope's name, description, paths, stacks or repository, or retire it (it stops applying and its documents are disabled until a person restores it). Proposals for agents, direct for editors |
+| `update_project` | Change a project's name, summary or websites. The summary follows the purpose's first sentence until someone sets it; `""` makes it follow again |
 | `resolve_project`, `register_repository`, `create_project` | Find or register the project for a repo |
 | `get_related` | Projects and terms linked to/from a project, with their purpose where readable |
 | `search`, `read_section` | Full-text search, read one section with its version |
 | `update_section`, `add_section` | Change content, subject to the section's or document's mode |
 | `archive_section`, `move_section` | Archive an outdated or repeated section (agents stop getting it; a person can restore it), or move one to another document of the organization with its id and history. Subject to the section's and target document's modes |
 | `propose_document` | Suggest a missing document (a glossary, the business logic, ...) with its first sections, reviewed as one text; a person approves it, editors' tokens create it right away |
-| `list_projects`, `list_scopes`, `list_organizations` | Discovery |
+| `list_projects`, `list_scopes`, `list_organizations` | Discovery. `list_scopes` also gives each scope's rule count and the scope proposals waiting for review |
 | `list_skills`, `get_skill` | Guides the server offers agents, e.g. `init-openpurpose` for a guided first run: names and descriptions first, one skill's full text on request |
 | `get_api` | Endpoints and DTOs from a project's OpenAPI/Swagger spec: all endpoints, one endpoint in detail, or one DTO |
 | `list_my_proposals`, `get_review` | The agent's own proposals and the review feedback on one, with numbered lines |

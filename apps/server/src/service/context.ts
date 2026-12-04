@@ -8,6 +8,8 @@ import { resolveProject, type Resolution } from './projects.js';
 import { relatedTo, type Related } from './graph.js';
 import { apisOfProjects, type ApiSpecMeta } from './apis.js';
 import { findingsNear, type NearbyFindings } from './findings.js';
+import { stacksOfOrganization } from './stacks.js';
+import { isPlaceholder } from '../domain/summary.js';
 import type { Finding } from '@openpurpose/contracts';
 import {
   KIND_ORDER,
@@ -87,9 +89,24 @@ export interface ContextResult {
   apis: ContextApi[];
   /** To do and ask-me-later findings around the path; null without a project. */
   findings: NearbyFindings | null;
+  /** What is missing in the context, most useful first, each with the call that fills it. */
+  gaps: Gap[];
+  /** Show each gap with its fix (setting up or describing the project), or only count them. */
+  gaps_in_full: boolean;
   budget: ContextBudget;
   markdown: string;
 }
+
+export interface Gap {
+  /** What is missing, e.g. "The project purpose isn't written yet". */
+  what: string;
+  /** The call that fills it, e.g. 'update_section(section_id="…") with what the project does'. */
+  fix: string;
+}
+
+/** Tasks about OpenPurpose itself, which get every gap in full. */
+const SETUP_TASK =
+  /\b(describ|set ?up|setup|onboard|init-openpurpose|tidy|clean ?up|populat|document(?:ing)? (?:the|this) project|scopes?|summary|purpose|glossary|openpurpose)/i;
 
 export interface ContextApi extends ApiSpecMeta {
   /** "org/slug" of the project the API belongs to. */
@@ -117,6 +134,7 @@ async function scopesAt(
 ): Promise<Scope[]> {
   const { rows } = await db.query<Scope>(
     `SELECT ${SCOPE_COLS} FROM scopes WHERE organization_id IS NOT DISTINCT FROM $1 AND project_id IS NOT DISTINCT FROM $2
+        AND archived_at IS NULL
       ORDER BY position, name`,
     [organizationId, projectId],
   );
@@ -356,8 +374,11 @@ export async function buildContext(
     related: [],
     apis: [],
     findings: null,
+    gaps: [],
+    gaps_in_full: !normalizePath(req.path) || normalizePath(req.path) === '.' || SETUP_TASK.test(req.task ?? ''),
     budget: { max_tokens: null, tokens: 0, shortened: 0, brief: 0 },
   };
+  result.gaps = await findGaps(db, result, req);
   if (!req.full) result.budget.brief = briefGeneral(blocks, req.task);
   if (project) {
     result.related = await relatedTo(db, a, project.id);
@@ -391,6 +412,86 @@ export async function buildContext(
           [org.id],
         );
   return compact(result, rows.at(0)?.max ?? null);
+}
+
+/**
+ * What the agent could fill in for this project, most useful first: the purpose and summary other
+ * agents read first, then missing documents, a folder with its own manifest and no scope, stacks
+ * several projects share without an organization scope, and empty documents.
+ */
+async function findGaps(
+  db: Queryable,
+  ctx: Omit<ContextResult, 'markdown'>,
+  req: ContextRequest,
+): Promise<Gap[]> {
+  const { project } = ctx;
+  if (!project) return [];
+  const gaps: Gap[] = [];
+  const id = (x: { id: string }) => x.id.slice(0, 8);
+  const own = ctx.blocks.find((b) => b.level === 'project');
+  const docs = own?.documents ?? [];
+  const empty = own?.empty_documents ?? [];
+  const purpose = docs.find((d) => d.kind === 'purpose');
+  const first = purpose?.sections.at(0);
+  const unwritten = !first || isPlaceholder(first.body);
+  if (first && unwritten)
+    gaps.push({
+      what: "The project purpose isn't written yet",
+      fix: `\`update_section(section_id="${id(first)}")\` with what ${project.name} does, who uses it and what good looks like, from the README and the code; check it with the user`,
+    });
+  else if (!first) {
+    const doc = empty.find((d) => d.kind === 'purpose');
+    gaps.push({
+      what: 'The project has no purpose',
+      fix: doc
+        ? `\`add_section(document_id="${id(doc)}")\` with what ${project.name} does, who uses it and what good looks like`
+        : '`propose_document(kind="purpose")` with what the project does, who uses it and what good looks like',
+    });
+  }
+  if (!project.summary.trim())
+    gaps.push({
+      what: 'The project has no summary, which other agents see in project lists',
+      fix: unwritten
+        ? 'it follows the first sentence of the purpose once that is written, or set one with `update_project(summary="…")`'
+        : '`update_project(summary="…")`: one sentence on what it does and for whom',
+    });
+  for (const [kind, title, what] of [
+    ['business_logic', 'Business logic', 'the domain rules: states, limits, who may do what'],
+    ['glossary', 'Glossary', 'one section per term the code and the team use in a special way'],
+  ] as const)
+    if (!docs.some((d) => d.kind === kind) && !empty.some((d) => d.kind === kind))
+      gaps.push({
+        what: `No ${title} yet`,
+        fix: `\`propose_document(kind="${kind}", title="${title}")\` with ${what}, as you find them in the code`,
+      });
+  // A folder with its own manifest usually has rules of its own.
+  const scoped = ctx.blocks.some((b) => b.level === 'project-scope' || b.level === 'organization-scope');
+  const folder = (req.manifests ?? [])
+    .map((m) => normalizePath(m.path).split('/').slice(0, -1).join('/'))
+    .find(Boolean);
+  if (folder && !scoped)
+    gaps.push({
+      what: `No scope covers \`${folder}/\`, which has its own manifest`,
+      fix: `\`create_scope(paths=["${folder}/**"])\` with the rules that hold there and not elsewhere; check \`list_scopes\` first`,
+    });
+  if (ctx.organization && ctx.stacks.length) {
+    const shared = (await stacksOfOrganization(db, ctx.organization.id)).filter(
+      (s) => ctx.stacks.includes(s.stack) && s.projects.length > 1 && !s.scopes.length,
+    );
+    for (const s of shared)
+      gaps.push({
+        what: `${s.projects.length} projects use ${s.stack} and no organization scope covers it`,
+        fix: `read two of them with \`get_context(project=…)\`, then \`create_scope(level="organization", stacks=["${s.stack}"])\` with the rules they share`,
+      });
+  }
+  for (const b of ctx.blocks)
+    if (!(b.scope && b.documents.length === 0))
+      for (const d of b.empty_documents)
+        gaps.push({
+          what: `${b.label}: ${d.title} \`[d:${id(d)} · ${d.mode}]\` is empty`,
+          fix: `\`add_section(document_id="${id(d)}")\` with its first section`,
+        });
+  return gaps;
 }
 
 const estimateTokens = (text: string) => Math.ceil(text.length / 4);
@@ -589,6 +690,10 @@ export function renderMarkdown(ctx: Omit<ContextResult, 'markdown'>): string {
     `- Organization: ${ctx.organization ? `**${ctx.organization.name}**` : '_none_'}`,
     `- Project: ${projectLine}`,
   );
+  if (ctx.project)
+    out.push(
+      `- Summary: ${ctx.project.summary ? ctx.project.summary : '_none yet_'}${ctx.project.summary_auto && ctx.project.summary ? ' (from the purpose)' : ''}`,
+    );
   if (ctx.path || ctx.stacks.length) {
     out.push(
       `- Path: ${ctx.path ? '`' + ctx.path + '`' : '_repo root_'}`,
@@ -637,6 +742,14 @@ export function renderMarkdown(ctx: Omit<ContextResult, 'markdown'>): string {
     );
   }
   if (emptyScopes.length) out.push('');
+
+  if (ctx.gaps.length && !ctx.gaps_in_full) {
+    const names = ctx.gaps.slice(0, 3).map((g) => g.what.replace(/ `\[d:[^`]*`/, ''));
+    out.push(
+      `> **${ctx.gaps.length} gap${ctx.gaps.length === 1 ? '' : 's'} you could fill in OpenPurpose** (${names.join('; ')}${ctx.gaps.length > 3 ? '; …' : ''}). Not part of your task: when the user asks to set up or describe the project, call \`get_context\` with \`path: "."\` to see how.`,
+      '',
+    );
+  }
 
   if (!ctx.project) {
     const wide = ctx.organization
@@ -698,19 +811,13 @@ export function renderMarkdown(ctx: Omit<ContextResult, 'markdown'>): string {
   }
   if (!any) out.push('', '_No guidelines have been written for this context yet._');
 
-  // Empty scopes were named above already.
-  const empty = ctx.blocks.filter(
-    (b) => b.empty_documents.length && !(b.scope && b.documents.length === 0),
-  );
-  if (empty.length) {
-    out.push('', '---', '', '## Empty documents');
+  if (ctx.gaps.length && ctx.gaps_in_full) {
+    out.push('', '---', '', '## Gaps you can fill');
     out.push(
-      'These documents have no sections yet. Add the first one with `add_section` and the document id.',
+      'What is missing, most useful first. Fill them when the user asks you to set up or describe the project, or when your task taught you the answer. Say in one line what you filled.',
+      '',
+      ...ctx.gaps.map((g, i) => `${i + 1}. **${g.what}.** Fix: ${g.fix}.`),
     );
-    for (const b of empty)
-      out.push(
-        `- **${b.label}**: ${b.empty_documents.map((d) => `${d.title} \`[d:${shortId(d.id)} · ${d.mode}]\``).join(', ')}`,
-      );
   }
 
   if (ctx.related.length) {

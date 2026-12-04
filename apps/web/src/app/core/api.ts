@@ -353,6 +353,8 @@ export class Api {
     this.send<Scope>('PATCH', `/scopes/${id}`, body);
 
   deleteScope = (id: string) => this.send<undefined>('DELETE', `/scopes/${id}`);
+  archiveScope = (id: string) => this.send<Scope>('POST', `/scopes/${id}/archive`, {});
+  restoreScope = (id: string) => this.send<Scope>('POST', `/scopes/${id}/restore`, {});
 
   /** Rename a slug; with dry_run, only report what it touches. */
   renameSlug = (

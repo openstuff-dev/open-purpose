@@ -405,7 +405,7 @@ export async function buildGraph(
   );
   const { rows: scopes } = await db.query<ScopeRow>(
     `SELECT id, organization_id, project_id, slug, name, description FROM scopes
-      WHERE organization_id IS NULL OR organization_id = ANY($1::uuid[])
+      WHERE (organization_id IS NULL OR organization_id = ANY($1::uuid[])) AND archived_at IS NULL
       ORDER BY position, name`,
     [a.readableOrgIds()],
   );

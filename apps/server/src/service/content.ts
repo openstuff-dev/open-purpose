@@ -7,6 +7,7 @@ import { normalizeTags } from '../domain/stacks.js';
 import { slugify } from '../domain/remote.js';
 import { extractLinks } from '../domain/links.js';
 import type { SectionDraft } from '../domain/document-body.js';
+import { summaryFrom } from '../domain/summary.js';
 import {
   type DocumentActivity,
   type DocumentReadRow,
@@ -108,7 +109,7 @@ export interface ScopeInput {
   guidelines?: SectionDraft[];
 }
 
-export const SCOPE_COLS = `id, organization_id, project_id, slug, name, description, path_globs, stacks, position,
+export const SCOPE_COLS = `id, organization_id, project_id, slug, name, description, path_globs, stacks, position, archived_at,
   ARRAY(SELECT sr.repository_id FROM scope_repositories sr WHERE sr.scope_id = scopes.id ORDER BY sr.created_at) AS repository_ids`;
 
 export function cleanGlobs(globs: string[] | undefined): string[] {
@@ -237,25 +238,84 @@ export async function updateScope(
 ): Promise<Scope> {
   const cur = await getScope(db, a, id);
   a.requireEdit(cur.organization_id);
-  return wrap(
-    tx(db, async (c) => {
-      const { rows } = await c.query<Scope>(
-        `UPDATE scopes SET slug = $2, name = $3, description = $4, path_globs = $5, stacks = $6,
-              position = $7, updated_at = now()
-        WHERE id = $1 RETURNING ${SCOPE_COLS}`,
-        [
-          id,
-          input.slug ?? cur.slug,
-          input.name ?? cur.name,
-          input.description ?? cur.description,
-          input.path_globs ? cleanGlobs(input.path_globs) : cur.path_globs,
-          input.stacks ? normalizeTags(input.stacks) : cur.stacks,
-          input.position ?? cur.position,
-        ],
-      );
-      return bindRepositories(c, rows[0], input.repository_ids);
-    }),
+  return wrap(tx(db, (c) => updateScopeRow(c, cur, input)));
+}
+
+/** updateScope without the permission check, for approved proposals. */
+export async function updateScopeRow(
+  c: Queryable,
+  cur: Scope,
+  input: Partial<ScopeInput>,
+): Promise<Scope> {
+  if (cur.archived_at)
+    throw new AppError('conflict', `Scope "${cur.name}" is archived. Restore it first.`);
+  const { rows } = await c.query<Scope>(
+    `UPDATE scopes SET slug = $2, name = $3, description = $4, path_globs = $5, stacks = $6,
+            position = $7, updated_at = now()
+      WHERE id = $1 RETURNING ${SCOPE_COLS}`,
+    [
+      cur.id,
+      input.slug ?? cur.slug,
+      input.name?.trim() || cur.name,
+      input.description ?? cur.description,
+      input.path_globs ? cleanGlobs(input.path_globs) : cur.path_globs,
+      input.stacks ? normalizeTags(input.stacks) : cur.stacks,
+      input.position ?? cur.position,
+    ],
   );
+  return bindRepositories(c, rows[0], input.repository_ids);
+}
+
+/**
+ * Internal: archive a scope. It stops applying, and its documents are disabled, so agents get
+ * neither; restoreScope brings both back. No permission check.
+ */
+export async function archiveScopeRow(
+  c: Queryable,
+  scope: Scope,
+  actorId: string | null,
+): Promise<Scope> {
+  if (scope.archived_at)
+    throw new AppError('conflict', `Scope "${scope.name}" is already archived`);
+  const { rows } = await c.query<Scope>(
+    `UPDATE scopes SET archived_at = now(), archived_by = $2, updated_at = now()
+      WHERE id = $1 RETURNING ${SCOPE_COLS}`,
+    [scope.id, actorId],
+  );
+  // The same moment marks the documents, so restoring enables only those it disabled.
+  await c.query(
+    `UPDATE documents SET disabled_at = (SELECT archived_at FROM scopes WHERE id = $1), disabled_by = $2
+      WHERE scope_id = $1 AND disabled_at IS NULL`,
+    [scope.id, actorId],
+  );
+  return rows[0];
+}
+
+/** Bring an archived scope back, with the documents archiving disabled. Editors only. */
+export async function restoreScope(db: Db, a: Access, id: string): Promise<Scope> {
+  const cur = await getScope(db, a, id);
+  a.requireEdit(cur.organization_id);
+  if (!cur.archived_at) throw new AppError('conflict', `Scope "${cur.name}" is not archived`);
+  return tx(db, async (c) => {
+    await c.query(
+      `UPDATE documents SET disabled_at = NULL, disabled_by = NULL
+        WHERE scope_id = $1 AND disabled_at = (SELECT archived_at FROM scopes WHERE id = $1)`,
+      [cur.id],
+    );
+    const { rows } = await c.query<Scope>(
+      `UPDATE scopes SET archived_at = NULL, archived_by = NULL, updated_at = now()
+        WHERE id = $1 RETURNING ${SCOPE_COLS}`,
+      [cur.id],
+    );
+    return rows[0];
+  });
+}
+
+/** Archive a scope now. Editors only; agents propose it (proposals.archiveScope). */
+export async function archiveScope(db: Db, a: Access, id: string): Promise<Scope> {
+  const cur = await getScope(db, a, id);
+  a.requireEdit(cur.organization_id);
+  return tx(db, (c) => archiveScopeRow(c, cur, a.actor.id));
 }
 
 export async function deleteScope(db: Db, a: Access, id: string): Promise<void> {
@@ -604,6 +664,7 @@ export async function insertSection(
     [id, actorId, note],
   );
   await c.query('UPDATE documents SET updated_at = now() WHERE id = $1', [documentId]);
+  await refreshAutoSummary(c, documentId);
   return loadSection(c, id);
 }
 
@@ -640,7 +701,35 @@ export async function applySectionChange(
     [section.id, actorId, note],
   );
   await c.query('UPDATE documents SET updated_at = now() WHERE id = $1', [section.document_id]);
+  if (body !== section.body) await refreshAutoSummary(c, section.document_id);
   return loadSection(c, section.id);
+}
+
+/** The summary a project's purpose gives: the first sentence of its first section. */
+export async function purposeSummary(c: Queryable, projectId: string): Promise<string> {
+  const { rows } = await c.query<{ body: string }>(
+    `SELECT s.body FROM documents d JOIN sections s ON s.document_id = d.id
+      WHERE d.project_id = $1 AND d.scope_id IS NULL AND d.kind = 'purpose' AND d.disabled_at IS NULL
+        AND s.archived_at IS NULL
+      ORDER BY d.position, s.position LIMIT 1`,
+    [projectId],
+  );
+  return summaryFrom(rows[0]?.body ?? '');
+}
+
+/** After a project purpose changes: a summary nobody set by hand follows it. */
+async function refreshAutoSummary(c: Queryable, documentId: string): Promise<void> {
+  const { rows } = await c.query<{ project_id: string }>(
+    `SELECT d.project_id FROM documents d JOIN projects p ON p.id = d.project_id
+      WHERE d.id = $1 AND d.kind = 'purpose' AND d.scope_id IS NULL AND p.summary_auto`,
+    [documentId],
+  );
+  const projectId = rows[0]?.project_id;
+  if (!projectId) return;
+  await c.query('UPDATE projects SET summary = $2 WHERE id = $1 AND summary_auto', [
+    projectId,
+    await purposeSummary(c, projectId),
+  ]);
 }
 
 export function checkVersion(section: Section, expected: number | undefined): void {
@@ -722,6 +811,7 @@ export async function archiveSectionRow(
   ]);
   await c.query('DELETE FROM section_links WHERE section_id = $1', [section.id]);
   await c.query('UPDATE documents SET updated_at = now() WHERE id = $1', [section.document_id]);
+  await refreshAutoSummary(c, section.document_id);
   return loadSection(c, section.id);
 }
 

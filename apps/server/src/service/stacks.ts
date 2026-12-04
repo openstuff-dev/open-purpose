@@ -34,7 +34,7 @@ export async function stacksOfOrganization(
     `SELECT rs.stack,
             array_agg(DISTINCT p.slug ORDER BY p.slug) AS projects,
             ARRAY(SELECT sc.slug FROM scopes sc
-                   WHERE sc.project_id IS NULL AND rs.stack = ANY(sc.stacks)
+                   WHERE sc.project_id IS NULL AND rs.stack = ANY(sc.stacks) AND sc.archived_at IS NULL
                      AND (sc.organization_id = $1 OR sc.organization_id IS NULL)
                    ORDER BY sc.slug) AS scopes
        FROM repository_stacks rs

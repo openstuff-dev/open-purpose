@@ -82,6 +82,20 @@ const KIND: Record<Proposal['kind'], { label: string; icon: string }> = {
   new_document: { label: 'New document', icon: 'file' },
   archive_section: { label: 'Archive', icon: 'archive' },
   move_section: { label: 'Move', icon: 'move-to' },
+  edit_project: { label: 'Project change', icon: 'pencil' },
+  edit_scope: { label: 'Scope change', icon: 'layers' },
+  archive_scope: { label: 'Archive scope', icon: 'archive' },
+};
+
+/** What a project or scope change touches, in words. */
+const CHANGE_FIELD: Record<string, string> = {
+  name: 'Name',
+  summary: 'Summary',
+  websites: 'Websites',
+  description: 'Description',
+  path_globs: 'Paths',
+  stacks: 'Stacks',
+  repository_ids: 'Repositories',
 };
 
 const STATUS_TONE: Record<ProposalStatus, Tone> = {
@@ -204,6 +218,9 @@ function ago(iso: string): string {
           <option value="new_document">New documents</option>
           <option value="archive_section">Archives</option>
           <option value="move_section">Moves</option>
+          <option value="edit_project">Project changes</option>
+          <option value="edit_scope">Scope changes</option>
+          <option value="archive_scope">Scope archives</option>
         </select>
         <select os-select aria-label="Where" [ngModel]="level()" (ngModelChange)="setLevel($event)">
           <option value="all">Everywhere I can see</option>
@@ -537,6 +554,52 @@ function ago(iso: string): string {
                 }
               </dd>
             }
+            @if (p.change_spec; as change) {
+              <dt>Changes</dt>
+              <dd>
+                @for (f of change.fields; track f) {
+                  <span os-chip>{{ changeField[f] ?? f }}</span>
+                }
+              </dd>
+              @if (change.fields.includes('name')) {
+                <dt>New name</dt>
+                <dd>{{ p.heading }}</dd>
+              }
+              @if (change.path_globs; as globs) {
+                <dt>Paths</dt>
+                <dd>
+                  @for (g of globs; track g) {
+                    <span os-chip tone="brand">{{ g }}</span>
+                  } @empty {
+                    <span class="quiet">None</span>
+                  }
+                </dd>
+              }
+              @if (change.stacks; as stacks) {
+                <dt>Stacks</dt>
+                <dd>
+                  @for (t of stacks; track t) {
+                    <span os-chip>{{ t }}</span>
+                  } @empty {
+                    <span class="quiet">None</span>
+                  }
+                </dd>
+              }
+              @if (change.repository_ids; as repos) {
+                <dt>Repositories</dt>
+                <dd>{{ repos.length ? repos.length + ' bound' : 'Any of the project' }}</dd>
+              }
+              @if (change.websites; as sites) {
+                <dt>Websites</dt>
+                <dd>
+                  @for (w of sites; track w.url) {
+                    <code class="wrap">{{ w.label ? w.label + ': ' : '' }}{{ w.url }}</code>
+                  } @empty {
+                    <span class="quiet">None</span>
+                  }
+                </dd>
+              }
+            }
             @if (p.document_spec; as spec) {
               <dt>Kind</dt>
               <dd>{{ docKindLabel[spec.kind] }}</dd>
@@ -635,7 +698,13 @@ function ago(iso: string): string {
                             ? 'The section to archive'
                             : p.kind === 'move_section'
                               ? 'The section to move'
-                              : 'The new section'
+                              : p.kind === 'edit_project'
+                                ? 'The new summary'
+                                : p.kind === 'edit_scope'
+                                  ? 'The new description'
+                                  : p.kind === 'archive_scope'
+                                    ? 'The scope to archive'
+                                    : 'The new section'
                 }}
                 @if (p.revision > 1) {
                   <span os-chip>Revision {{ p.revision }}</span>
@@ -652,7 +721,7 @@ function ago(iso: string): string {
               <div class="section-edit">
                 <os-field
                   [label]="
-                    p.kind === 'new_scope'
+                    p.kind === 'new_scope' || p.kind === 'edit_scope' || p.kind === 'edit_project'
                       ? 'Name'
                       : p.kind === 'new_document'
                         ? 'Title'
@@ -668,7 +737,11 @@ function ago(iso: string): string {
                       ? 'Description, then a ## heading per first guideline'
                       : p.kind === 'new_document'
                         ? 'Sections'
-                        : 'Text'
+                        : p.kind === 'edit_project'
+                          ? 'Summary: one sentence; empty follows the purpose'
+                          : p.kind === 'edit_scope'
+                            ? 'Description'
+                            : 'Text'
                   "
                   [fromProject]="p.project_id"
                   [fromOrganization]="p.organization_id"
@@ -968,6 +1041,13 @@ function ago(iso: string): string {
                   >
                 } @else if (p.kind === 'move_section') {
                   <span class="quiet foot-hint">Approving moves it, with its history</span>
+                } @else if (p.kind === 'archive_scope') {
+                  <span class="quiet foot-hint"
+                    >Approving archives the scope and disables its documents. You can restore
+                    it</span
+                  >
+                } @else if (p.kind === 'edit_project' || p.kind === 'edit_scope') {
+                  <span class="quiet foot-hint">Approving applies the change right away</span>
                 }
               </div>
             </footer>
@@ -1039,11 +1119,12 @@ export class InboxPage {
   readonly statusTone = STATUS_TONE;
   readonly modeLabel = MODE_LABEL;
   readonly docKindLabel = KIND_LABEL;
+  readonly changeField = CHANGE_FIELD;
 
   /** Approving these makes sections, so the reviewer picks what agents may do with them. */
   /** Archive and move proposals hold a copy of the section for review only. */
   hasText(p: Proposal): boolean {
-    return p.kind !== 'archive_section' && p.kind !== 'move_section';
+    return p.kind !== 'archive_section' && p.kind !== 'move_section' && p.kind !== 'archive_scope';
   }
 
   takesMode(p: Proposal): boolean {
@@ -1652,7 +1733,11 @@ export class InboxPage {
                 ? `Archived ${p.heading}. Agents no longer get it`
                 : p.kind === 'move_section'
                   ? `Moved ${p.heading} to ${p.target_document_title ?? 'the other document'}`
-                  : 'Approved',
+                  : p.kind === 'archive_scope'
+                    ? `Archived the scope ${p.heading}. Agents no longer get its rules`
+                    : p.kind === 'edit_project' || p.kind === 'edit_scope'
+                      ? `Updated ${p.heading}`
+                      : 'Approved',
       );
       await this.afterDecision(p);
     } catch (e) {

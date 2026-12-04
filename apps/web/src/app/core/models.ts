@@ -12,6 +12,7 @@ import type {
   GraphNode,
   GroupRef,
   ProposalKind,
+  ChangeSpec,
   ScopeSpec,
   DocumentSpec,
   ProposalStatus,
@@ -350,6 +351,8 @@ export interface Proposal {
   result_scope_id: string | null;
   /** new_document only: the kind and slug of the document to create. */
   document_spec: DocumentSpec | null;
+  /** edit_project and edit_scope only: what changes besides heading and body. */
+  change_spec?: ChangeSpec | null;
   /** move_section only: the document the section moves to, and its position there (null = last). */
   target_document_id: string | null;
   target_position: number | null;

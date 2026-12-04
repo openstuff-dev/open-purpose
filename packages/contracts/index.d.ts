@@ -22,7 +22,10 @@ export type ProposalKind =
   'new_scope' |
   'new_document' |
   'archive_section' |
-  'move_section';
+  'move_section' |
+  'edit_project' |
+  'edit_scope' |
+  'archive_scope';
 
 /** What a new_scope proposal creates, besides its name (heading) and description (body). */
 export interface ScopeSpec {
@@ -31,6 +34,17 @@ export interface ScopeSpec {
   stacks: string[];
   /** Repositories of the project the scope is bound to. */
   repository_ids: string[];
+}
+/**
+ * What an edit_project or edit_scope proposal changes besides the text it is reviewed on (a
+ * project's name and summary, a scope's name and description). `fields` names what changes.
+ */
+export interface ChangeSpec {
+  fields: ('name' | 'summary' | 'websites' | 'description' | 'path_globs' | 'stacks' | 'repository_ids')[];
+  websites?: Website[];
+  path_globs?: string[];
+  stacks?: string[];
+  repository_ids?: string[];
 }
 /**
  * What a new_document proposal creates, besides its title (heading) and sections (body, one
@@ -191,6 +205,8 @@ export interface Scope {
    * Project scopes only: the repositories it is bound to. Empty = any repository of the project.
    */
   repository_ids: string[];
+  /** Archived scopes no longer apply, and their documents are disabled until it is restored. */
+  archived_at?: string | null;
   position: number;
   /** Scope lists only: sections in the scope's documents, archived ones left out. */
   section_count?: number;
@@ -545,6 +561,8 @@ export interface ExportProject {
   slug: string;
   name: string;
   summary: string;
+  /** The summary follows the purpose. Missing in files from before it could. */
+  summary_auto?: boolean;
   reviewed: boolean;
   created_by: string | null;
   created_at: string;
@@ -600,6 +618,8 @@ export interface ExportScope {
   aliases: string[];
   /** Keys of the project's repositories the scope is bound to. */
   repositories: string[];
+  /** Missing in files from before scopes could be archived. */
+  archived_at?: string | null;
 }
 
 export interface ExportDocument {
@@ -663,6 +683,8 @@ export interface ExportProposal {
   scope_spec?: ScopeSpec | null;
   /** new_document proposals: the kind and slug of the document it asks for. */
   document_spec?: DocumentSpec | null;
+  /** edit_project and edit_scope proposals: what changes besides heading and body. */
+  change_spec?: ChangeSpec | null;
   /** move_section proposals: the document the section moves to, and its position there. */
   target_document?: string | null;
   target_position?: number | null;

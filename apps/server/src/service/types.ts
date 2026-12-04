@@ -1,4 +1,5 @@
 import type {
+  ChangeSpec,
   DocKind,
   EditMode,
   ProposalKind,
@@ -9,6 +10,7 @@ import type {
 } from '@openpurpose/contracts';
 
 export type {
+  ChangeSpec,
   DocKind,
   DocumentSpec,
   EditMode,
@@ -74,6 +76,8 @@ export interface Project {
   slug: string;
   name: string;
   summary: string;
+  /** The summary follows the first sentence of the project purpose until someone sets it. */
+  summary_auto: boolean;
   reviewed: boolean;
   websites: Website[];
   created_at: string;
@@ -158,6 +162,8 @@ export interface Proposal {
   /** move_section only: the document the section moves to, and its position there (null = last). */
   target_document_id: string | null;
   target_position: number | null;
+  /** edit_project and edit_scope only: what changes besides heading and body. */
+  change_spec: ChangeSpec | null;
   revision: number;
   updated_at: string;
   /** Approved without review: an admin lets the agent who made it skip review. */

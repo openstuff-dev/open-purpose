@@ -13,6 +13,7 @@ import {
 } from '../domain/document-body.js';
 import {
   applySectionChange,
+  archiveScopeRow,
   archiveSectionRow,
   assertMode,
   checkVersion,
@@ -21,6 +22,7 @@ import {
   documentsAt,
   ensureLearningsDocument,
   getDocument,
+  getScope,
   getSection,
   insertDocument,
   insertScope,
@@ -33,24 +35,29 @@ import {
   type ScopeInput,
   type SectionChange,
   type SectionInput,
+  updateScopeRow,
 } from './content.js';
+import { applyProjectChange, getProject } from './projects.js';
 import { agentRules, autoApproves, type AgentRules } from './permissions.js';
 import {
   PROPOSABLE_DOC_KINDS,
   type Document,
   type EditMode,
   type Level,
+  type ChangeSpec,
+  type Project,
   type Proposal,
   type ProposalStatus,
   type Scope,
   type Section,
+  type Website,
 } from './types.js';
 import type { DocumentSpec, ProposalCounts, ScopeSpec } from '@openpurpose/contracts';
 
 const PROPOSAL_COLS = `x.id, x.kind, x.status, x.organization_id, x.project_id, x.scope_id, x.document_id, x.section_id,
   x.base_version, x.heading, x.body, x.rationale, x.context, x.created_by, a.name AS created_by_name,
   x.created_at, x.reviewed_by, x.reviewed_at, x.review_note, x.result_section_id, x.scope_spec, x.result_scope_id,
-  x.document_spec, x.target_document_id, x.target_position, x.revision, x.updated_at, x.auto_approved`;
+  x.document_spec, x.target_document_id, x.target_position, x.change_spec, x.revision, x.updated_at, x.auto_approved`;
 
 export const isOpen = (status: ProposalStatus) =>
   status === 'pending' || status === 'changes_requested';
@@ -77,8 +84,8 @@ async function insertProposal(
   const { rows } = await c.query<{ id: string }>(
     `INSERT INTO proposals (kind, organization_id, project_id, scope_id, document_id, section_id, base_version,
                             heading, body, rationale, context, created_by, scope_spec, document_spec,
-                            target_document_id, target_position)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+                            target_document_id, target_position, change_spec)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
     [
       p.kind,
       p.organization_id ?? null,
@@ -96,6 +103,7 @@ async function insertProposal(
       p.document_spec ? JSON.stringify(p.document_spec) : null,
       p.target_document_id ?? null,
       p.target_position ?? null,
+      p.change_spec ? JSON.stringify(p.change_spec) : null,
     ],
   );
   const id = rows[0].id;
@@ -679,6 +687,200 @@ export async function proposeScope(
   });
 }
 
+/** Refuse a second open change to the same project or scope: revise the first one instead. */
+async function assertNoOpenProposal(
+  c: Queryable,
+  column: 'project_id' | 'scope_id',
+  id: string,
+  kinds: Proposal['kind'][],
+  what: string,
+): Promise<void> {
+  const { rows } = await c.query<{ id: string }>(
+    `SELECT id FROM proposals
+      WHERE ${column} = $1 AND kind = ANY($2::proposal_kind[]) AND status IN ('pending', 'changes_requested')
+      LIMIT 1`,
+    [id, kinds],
+  );
+  if (rows[0])
+    throw new AppError(
+      'conflict',
+      `${what} already has an open proposal (proposal ${rows[0].id.slice(0, 8)}). Change it with revise_proposal, or wait for a person to review it.`,
+    );
+}
+
+export interface ScopeChangeInput {
+  name?: string;
+  description?: string;
+  path_globs?: string[];
+  stacks?: string[];
+  repository_ids?: string[];
+  rationale?: string;
+  context?: Record<string, unknown>;
+}
+
+/**
+ * Change a scope's name, description, paths, stacks or repositories. Editors change it right away;
+ * agents propose it (edit_scope), reviewed on its name (heading) and description (body).
+ */
+export async function changeScope(
+  db: Db,
+  a: Access,
+  id: string,
+  input: ScopeChangeInput,
+): Promise<ScopeResult> {
+  const fields: ChangeSpec['fields'] = [];
+  if (input.name?.trim()) fields.push('name');
+  if (input.description !== undefined) fields.push('description');
+  if (input.path_globs !== undefined) fields.push('path_globs');
+  if (input.stacks !== undefined) fields.push('stacks');
+  if (input.repository_ids !== undefined) fields.push('repository_ids');
+  if (!fields.length)
+    throw badRequest('Pass what changes: name, description, paths, stacks or repositories');
+  return tx(db, async (c) => {
+    const scope = await getScope(c, a, id);
+    a.requireContribute(scope.organization_id);
+    if (scope.archived_at)
+      throw new AppError('conflict', `Scope "${scope.name}" is archived. A person can restore it.`);
+    const change: Partial<ScopeInput> = {
+      name: input.name,
+      description: input.description,
+      path_globs: input.path_globs && cleanGlobs(input.path_globs),
+      stacks: input.stacks && normalizeTags(input.stacks),
+      repository_ids: input.repository_ids && [...new Set(input.repository_ids)],
+    };
+    if (a.canEdit(scope.organization_id))
+      return { status: 'applied', scope: await updateScopeRow(c, scope, change) };
+    if (change.repository_ids?.length) {
+      if (!scope.project_id) throw badRequest('Only project scopes can be bound to repositories');
+      const { rowCount } = await c.query(
+        'SELECT 1 FROM repositories WHERE id = ANY($1::uuid[]) AND project_id = $2',
+        [change.repository_ids, scope.project_id],
+      );
+      if (rowCount !== change.repository_ids.length)
+        throw badRequest("repository_ids must be repositories of the scope's project");
+    }
+    await assertNoOpenProposal(c, 'scope_id', scope.id, ['edit_scope', 'archive_scope'], `Scope "${scope.name}"`);
+    const spec: ChangeSpec = {
+      fields,
+      ...(change.path_globs ? { path_globs: change.path_globs } : {}),
+      ...(change.stacks ? { stacks: change.stacks } : {}),
+      ...(change.repository_ids ? { repository_ids: change.repository_ids } : {}),
+    };
+    const proposal = await insertProposal(c, a, {
+      kind: 'edit_scope',
+      organization_id: scope.organization_id,
+      project_id: scope.project_id,
+      scope_id: scope.id,
+      heading: change.name?.trim() || scope.name,
+      body: change.description ?? scope.description,
+      rationale: input.rationale ?? '',
+      context: input.context ?? {},
+      change_spec: spec,
+    });
+    return scopeProposed(c, a, proposal);
+  });
+}
+
+/**
+ * Archive a scope: it stops applying and its documents are disabled, until a person restores it.
+ * Editors archive right away; agents propose it.
+ */
+export async function proposeArchiveScope(
+  db: Db,
+  a: Access,
+  id: string,
+  input: { rationale?: string; context?: Record<string, unknown> } = {},
+): Promise<ScopeResult> {
+  return tx(db, async (c) => {
+    const scope = await getScope(c, a, id);
+    a.requireContribute(scope.organization_id);
+    if (scope.archived_at)
+      throw new AppError('conflict', `Scope "${scope.name}" is already archived`);
+    if (a.canEdit(scope.organization_id))
+      return { status: 'applied', scope: await archiveScopeRow(c, scope, a.actor.id) };
+    await assertNoOpenProposal(c, 'scope_id', scope.id, ['edit_scope', 'archive_scope'], `Scope "${scope.name}"`);
+    const proposal = await insertProposal(c, a, {
+      kind: 'archive_scope',
+      organization_id: scope.organization_id,
+      project_id: scope.project_id,
+      scope_id: scope.id,
+      heading: scope.name,
+      body: scope.description,
+      rationale: input.rationale ?? '',
+      context: input.context ?? {},
+    });
+    return scopeProposed(c, a, proposal);
+  });
+}
+
+async function scopeProposed(c: Db, a: Access, proposal: Proposal): Promise<ScopeResult> {
+  const rules = await agentRules(c, a);
+  if (!autoApproves(a, rules, proposal.organization_id)) return { status: 'proposed', proposal };
+  const r = await applyApproval(c, a, proposal, {}, rules);
+  if (!r.scope) throw new AppError('conflict', 'Approving the proposal changed no scope');
+  return { status: 'applied', scope: r.scope, proposal: r.proposal };
+}
+
+// ───────────────────────────── projects ─────────────────────────────
+
+export interface ProjectChangeInput {
+  name?: string;
+  /** An empty summary follows the purpose's first sentence again. */
+  summary?: string;
+  websites?: Website[];
+  rationale?: string;
+  context?: Record<string, unknown>;
+}
+
+export type ProjectResult =
+  | { status: 'applied'; project: Project; proposal?: Proposal } |
+  { status: 'proposed'; proposal: Proposal };
+
+/**
+ * Change a project's name, summary or websites. Editors change it right away; agents propose it
+ * (edit_project), reviewed on its name (heading) and summary (body). The slug stays with people.
+ */
+export async function changeProject(
+  db: Db,
+  a: Access,
+  ref: string,
+  input: ProjectChangeInput,
+): Promise<ProjectResult> {
+  const fields: ChangeSpec['fields'] = [];
+  if (input.name?.trim()) fields.push('name');
+  if (input.summary !== undefined) fields.push('summary');
+  if (input.websites !== undefined) fields.push('websites');
+  if (!fields.length) throw badRequest('Pass what changes: name, summary or websites');
+  const summary = input.summary?.replace(/\s+/g, ' ').trim();
+  if (summary && summary.length > 300)
+    throw badRequest('Keep the summary to one sentence, at most 300 characters');
+  return tx(db, async (c) => {
+    const project = await getProject(c, a, ref);
+    a.requireContribute(project.organization_id);
+    const spec: ChangeSpec = { fields, ...(input.websites ? { websites: input.websites } : {}) };
+    const heading = input.name?.trim() || project.name;
+    const body = summary ?? project.summary;
+    if (a.canEdit(project.organization_id))
+      return { status: 'applied', project: await applyProjectChange(c, project, heading, body, spec) };
+    await assertNoOpenProposal(c, 'project_id', project.id, ['edit_project'], `Project "${project.name}"`);
+    const proposal = await insertProposal(c, a, {
+      kind: 'edit_project',
+      organization_id: project.organization_id,
+      project_id: project.id,
+      heading,
+      body,
+      rationale: input.rationale ?? '',
+      context: input.context ?? {},
+      change_spec: spec,
+    });
+    const rules = await agentRules(c, a);
+    if (!autoApproves(a, rules, proposal.organization_id)) return { status: 'proposed', proposal };
+    const r = await applyApproval(c, a, proposal, {}, rules);
+    if (!r.project) throw new AppError('conflict', 'Approving the proposal changed no project');
+    return { status: 'applied', project: r.project, proposal: r.proposal };
+  });
+}
+
 // ───────────────────────────── documents ─────────────────────────────
 
 export interface DocumentProposalInput {
@@ -862,6 +1064,7 @@ export interface Approval {
   scope: Scope | null;
   document: Document | null;
   sections: Section[];
+  project: Project | null;
 }
 
 /**
@@ -877,7 +1080,8 @@ async function applyApproval(
 ): Promise<Approval> {
   const id = p.id;
   // Archiving and moving don't change the text: the proposal holds a copy for review only.
-  const keepsText = p.kind === 'archive_section' || p.kind === 'move_section';
+  const keepsText =
+    p.kind === 'archive_section' || p.kind === 'move_section' || p.kind === 'archive_scope';
   const heading = keepsText ? p.heading : input.heading?.trim() || p.heading;
   const body = keepsText ? p.body : (input.body ?? p.body);
   let revision = p.revision;
@@ -892,6 +1096,7 @@ async function applyApproval(
   let scope: Scope | null = null;
   let document: Document | null = null;
   let sections: Section[] = [];
+  let project: Project | null = null;
   let level: Level = {
     organization_id: p.organization_id,
     project_id: p.project_id,
@@ -963,6 +1168,35 @@ async function applyApproval(
         throw new AppError('conflict', 'Sections move only within one organization');
       section = await moveSectionRow(c, current, to, p.target_position);
     }
+  } else if (p.kind === 'edit_project') {
+    if (!p.project_id) throw new AppError('conflict', 'The project this proposal changes no longer exists');
+    const spec = p.change_spec ?? { fields: ['name', 'summary'] };
+    const current = await getProject(c, a, p.project_id);
+    project = await applyProjectChange(c, current, heading, body, spec);
+  } else if (p.kind === 'edit_scope' || p.kind === 'archive_scope') {
+    if (!p.scope_id) throw new AppError('conflict', 'The scope this proposal is about no longer exists');
+    const current = await getScope(c, a, p.scope_id);
+    if (p.kind === 'archive_scope') {
+      scope = await archiveScopeRow(c, current, a.actor.id);
+    } else {
+      const f = new Set(p.change_spec?.fields ?? ['name', 'description']);
+      const spec = p.change_spec;
+      scope = await updateScopeRow(c, current, {
+        name: f.has('name') ? heading : undefined,
+        description: f.has('description') ? body : undefined,
+        path_globs: f.has('path_globs') ? spec?.path_globs : undefined,
+        stacks: f.has('stacks') ? spec?.stacks : undefined,
+        // Repositories removed since the proposal was made are left out.
+        repository_ids: f.has('repository_ids')
+          ? (
+              await c.query<{ id: string }>(
+                'SELECT id FROM repositories WHERE id = ANY($1::uuid[]) AND project_id = $2',
+                [spec?.repository_ids ?? [], current.project_id],
+              )
+            ).rows.map((r) => r.id)
+          : undefined,
+      });
+    }
   } else if (p.kind === 'new_document') {
     const spec = p.document_spec;
     if (!spec) throw new AppError('conflict', 'This proposal has no document kind or slug');
@@ -1024,7 +1258,7 @@ async function applyApproval(
   );
   await c.query('UPDATE proposals SET updated_at = now() WHERE id = $1', [id]);
   await addEvent(c, a, id, 'approved', revision, auto ? note : (input.note ?? ''));
-  return { proposal: await loadProposal(c, id), section, scope, document, sections };
+  return { proposal: await loadProposal(c, id), section, scope, document, sections, project };
 }
 
 export async function rejectProposal(db: Db, a: Access, id: string, note = ''): Promise<Proposal> {

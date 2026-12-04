@@ -518,8 +518,9 @@ async function apply(run: Run): Promise<void> {
       }
     } else {
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO projects (organization_id, slug, name, summary, reviewed, created_by, created_at, updated_at, archived_at, websites)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb) RETURNING id`,
+        `INSERT INTO projects (organization_id, slug, name, summary, reviewed, created_by, created_at, updated_at, archived_at, websites,
+                               summary_auto)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11) RETURNING id`,
         [
           orgId,
           p.slug,
@@ -531,6 +532,7 @@ async function apply(run: Run): Promise<void> {
           p.updated_at,
           p.archived_at,
           JSON.stringify(p.websites ?? []),
+          p.summary_auto ?? false,
         ],
       );
       projectId = rows[0].id;
@@ -664,8 +666,9 @@ async function apply(run: Run): Promise<void> {
       } else if (differs) metaKept++;
     } else {
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO scopes (organization_id, project_id, slug, name, description, path_globs, stacks, position, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        `INSERT INTO scopes (organization_id, project_id, slug, name, description, path_globs, stacks, position, created_at, updated_at,
+                             archived_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
         [
           orgId,
           projectId,
@@ -677,6 +680,7 @@ async function apply(run: Run): Promise<void> {
           s.position,
           s.created_at,
           s.updated_at,
+          s.archived_at ?? null,
         ],
       );
       scopeId = rows[0].id;
@@ -1052,9 +1056,9 @@ async function apply(run: Run): Promise<void> {
       `INSERT INTO proposals (kind, status, organization_id, project_id, scope_id, document_id, section_id, result_section_id,
                               base_version, heading, body, rationale, context, revision, created_by, created_at, updated_at,
                               reviewed_by, reviewed_at, review_note, result_scope_id, scope_spec, auto_approved, document_spec,
-                              target_document_id, target_position)
+                              target_document_id, target_position, change_spec)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
-               $25, $26)
+               $25, $26, $27)
        RETURNING id`,
       [
         p.kind,
@@ -1083,6 +1087,18 @@ async function apply(run: Run): Promise<void> {
         p.document_spec ? JSON.stringify(p.document_spec) : null,
         id(ids.docs, p.target_document ?? null),
         p.target_position ?? null,
+        p.change_spec
+          ? JSON.stringify({
+              ...p.change_spec,
+              ...(p.change_spec.repository_ids
+                ? {
+                    repository_ids: p.change_spec.repository_ids.flatMap(
+                      (k) => ids.repos.get(k) ?? [],
+                    ),
+                  }
+                : {}),
+            })
+          : null,
       ],
     );
     const proposalId = rows[0].id;

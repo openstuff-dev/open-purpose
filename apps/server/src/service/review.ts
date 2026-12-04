@@ -313,6 +313,10 @@ export async function reviseProposal(
 
 /** Archive and move proposals hold a copy of the section for review only: nothing to revise. */
 function assertHasText(p: Pick<Proposal, 'kind'>): void {
+  if (p.kind === 'archive_scope')
+    throw badRequest(
+      'This proposal archives a scope and has no text to revise. Answer the reviewer with reply_to_review.',
+    );
   if (p.kind === 'archive_section' || p.kind === 'move_section')
     throw badRequest(
       `This proposal ${p.kind === 'archive_section' ? 'archives' : 'moves'} a section and has no text to revise. Answer the reviewer with reply_to_review.`,
@@ -461,7 +465,33 @@ export function renderReviewForAgent(
   out.push(`- Kind: ${p.kind.replace('_', ' ')}`);
   const spec = p.scope_spec;
   const doc = p.document_spec;
-  if (p.kind === 'archive_section' || p.kind === 'move_section') {
+  const change = p.change_spec;
+  if (p.kind === 'edit_project') {
+    const f = new Set(change?.fields ?? []);
+    out.push(
+      `- Changes the project's ${[...f].join(', ') || 'name and summary'}`,
+      `- Name: ${p.heading}`,
+      ...(change?.websites ? [`- Websites: ${change.websites.map((w) => w.url).join(', ') || 'none'}`] : []),
+      '- The text is the new summary: one sentence other agents see in project lists.',
+    );
+  } else if (p.kind === 'edit_scope') {
+    const list = (xs: string[] | undefined) => (xs?.length ? xs.join(', ') : 'any');
+    const f = new Set(change?.fields ?? []);
+    out.push(
+      `- Changes the scope's ${[...f].join(', ')}`,
+      `- Name: ${p.heading}`,
+      ...(f.has('path_globs') ? [`- Paths: ${list(change?.path_globs)}`] : []),
+      ...(f.has('stacks') ? [`- Stacks: ${list(change?.stacks)}`] : []),
+      ...(f.has('repository_ids') ? [`- Repositories: ${change?.repository_ids?.length ?? 0}`] : []),
+      '- The text is its description.',
+    );
+  } else if (p.kind === 'archive_scope') {
+    out.push(
+      `- Scope: ${p.heading}`,
+      '- Archives the scope: it stops applying and its documents are disabled, until a person restores it.',
+      '- The text below is its description, for reference. It cannot be revised.',
+    );
+  } else if (p.kind === 'archive_section' || p.kind === 'move_section') {
     out.push(
       `- Section: ${p.heading}${p.section_id ? ` \`[s:${p.section_id.slice(0, 8)}]\`` : ''}`,
       p.kind === 'archive_section'

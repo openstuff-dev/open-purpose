@@ -716,7 +716,7 @@ describe('OpenPurpose with groups and organizations', () => {
       return tools.map((x) => x.name);
     };
     const all = await names('');
-    expect(all).toHaveLength(30);
+    expect(all).toHaveLength(33);
     const read = await names('?tools=read');
     expect(read).toContain('get_context');
     expect(read).toContain('get_review');
@@ -912,6 +912,7 @@ describe('OpenPurpose with groups and organizations', () => {
     const again = await call('create_scope', {
       name: 'Lint package',
       description: 'Again.',
+      paths: ['tools/lint/**'],
       reason: 'Forgot.',
       remote_url: HTTPS_REMOTE,
     });
@@ -984,6 +985,200 @@ describe('OpenPurpose with groups and organizations', () => {
     await admin.client.close();
     for (const x of (await api('GET', `/scopes?project_id=${projectId}`)).data)
       if (x.slug === 'docs-site' || x.slug === 'infra') await api('DELETE', `/scopes/${x.id}`);
+  });
+
+  it('lets agents correct and retire scopes, through proposals a person approves', async () => {
+    const admin = await mcp(ADMIN);
+    const made = await admin.call('create_scope', {
+      name: 'Mobile app',
+      description: 'The React Native app.',
+      paths: ['mobile/**'],
+      sections: [{ heading: 'Screens are functions', body: 'No class components.' }],
+      reason: 'Its own stack.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(made.text).toContain('Created scope `mobile-app`');
+    expect(made.text).toContain('Tell the user in one line');
+
+    // The same path again repeats a scope: refused, with the call that fixes the first one.
+    const dup = await admin.call('create_scope', {
+      name: 'Phone app',
+      description: 'Again.',
+      paths: ['mobile/**'],
+      reason: 'Again.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(dup.isError).toBe(true);
+    expect(dup.text).toContain('update_scope(scope="mobile-app")');
+
+    // A narrower one is fine, with a note on how the two combine; pending ones aren't repeated.
+    const { client, call } = await mcp(t.jonas);
+    const narrow = await call('create_scope', {
+      name: 'Mobile screens',
+      description: 'The screens.',
+      paths: ['mobile/screens/**'],
+      reason: 'Screens have their own rules.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(narrow.text).toContain('It lies inside "Mobile app"');
+    const twice = await call('create_scope', {
+      name: 'Screens',
+      description: 'The screens.',
+      paths: ['mobile/screens/**'],
+      reason: 'Again.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(twice.isError).toBe(true);
+    expect(twice.text).toContain('waits for review');
+
+    const listed = JSON.parse((await call('list_scopes', { project: 'customer-portal' })).text);
+    expect(listed.project.find((s: any) => s.slug === 'mobile-app')).toMatchObject({ rules: 1 });
+    expect(listed.pending).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'new_scope', name: 'Mobile screens', paths: ['mobile/screens/**'] }),
+      ]),
+    );
+
+    // An agent's correction is a proposal; a second open change to the same scope is refused.
+    const upd = await call('update_scope', {
+      scope: 'mobile-app',
+      paths: ['apps/mobile/**'],
+      reason: 'The app moved to apps/mobile.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(upd.text).toContain('Proposed changing scope `mobile-app`');
+    const busy = await call('archive_scope', { scope: 'mobile-app', reason: 'Gone.', remote_url: HTTPS_REMOTE });
+    expect(busy.isError).toBe(true);
+    expect(busy.text).toContain('already has an open proposal');
+    const edit = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'edit_scope',
+    );
+    expect(edit.change_spec).toMatchObject({ fields: ['path_globs'], path_globs: ['apps/mobile/**'] });
+    expect((await call('get_review', { proposal_id: edit.id })).text).toContain('- Paths: apps/mobile/**');
+    expect((await api('POST', `/proposals/${edit.id}/approve`, {})).status).toBe(200);
+    const moved = await call('get_context', { remote_url: HTTPS_REMOTE, path: 'apps/mobile/App.tsx' });
+    expect(moved.text).toContain('Customer Portal › Mobile app');
+    expect(moved.text).toContain('Screens are functions');
+
+    // Archiving: it stops applying, its documents are disabled, and a person can bring both back.
+    const arch = await call('archive_scope', {
+      scope: 'mobile-app',
+      reason: 'The app was retired.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(arch.text).toContain('Proposed archiving scope `mobile-app`');
+    const ap = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'archive_scope',
+    );
+    const revise = await call('revise_proposal', { proposal_id: ap.id, body: 'x', note: 'x' });
+    expect(revise.isError).toBe(true);
+    expect((await api('POST', `/proposals/${ap.id}/approve`, {})).status).toBe(200);
+    const scopeId = ap.scope_id;
+    const gone = (await api('GET', `/scopes/${scopeId}`)).data;
+    expect(gone.archived_at).toBeTruthy();
+    expect(gone.documents.every((d: any) => d.disabled_at)).toBe(true);
+    const after = await call('get_context', { remote_url: HTTPS_REMOTE, path: 'apps/mobile/App.tsx' });
+    expect(after.text).not.toContain('Mobile app');
+    expect(
+      JSON.parse((await call('list_scopes', { project: 'customer-portal' })).text).project.map(
+        (s: any) => s.slug,
+      ),
+    ).not.toContain('mobile-app');
+    const missing = await call('update_scope', { scope: 'mobile-app', name: 'X', reason: 'x', remote_url: HTTPS_REMOTE });
+    expect(missing.isError).toBe(true);
+
+    const back = await api('POST', `/scopes/${scopeId}/restore`, {});
+    expect(back.status).toBe(200);
+    expect(back.data.archived_at).toBeNull();
+    expect((await api('GET', `/scopes/${scopeId}`)).data.documents.every((d: any) => !d.disabled_at)).toBe(true);
+    expect(
+      (await call('get_context', { remote_url: HTTPS_REMOTE, path: 'apps/mobile/App.tsx' })).text,
+    ).toContain('Screens are functions');
+
+    const open = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'new_scope' && x.heading === 'Mobile screens',
+    );
+    await api('POST', `/proposals/${open.id}/reject`, { note: 'Not now.' });
+    await api('DELETE', `/scopes/${scopeId}`);
+    await client.close();
+    await admin.client.close();
+  });
+
+  it('lets agents change a project summary, which otherwise follows the purpose', async () => {
+    const created = await api('POST', '/projects', {
+      organization_id: o.logistics,
+      name: 'Route Planner',
+      purpose: 'Plans **delivery routes** for drivers. It runs every night.',
+    });
+    expect(created.data).toMatchObject({ summary: 'Plans delivery routes for drivers.', summary_auto: true });
+    const id = created.data.id;
+    const { client, call } = await mcp(t.jonas);
+    const ctx = (await call('get_context', { project: 'route-planner', path: '.' })).text;
+    expect(ctx).toContain('- Summary: Plans delivery routes for drivers. (from the purpose)');
+    expect(ctx).toContain('## Gaps you can fill');
+    expect(ctx).toContain('No Glossary yet');
+    expect(ctx).toContain('propose_document(kind="business_logic"');
+
+    // Editing the purpose moves a summary nobody set by hand along with it.
+    const purpose = /#### What this project does {2}`\[s:([0-9a-f]{8})/.exec(ctx)?.[1];
+    expect(purpose).toBeDefined();
+    const admin = await mcp(ADMIN);
+    await admin.call('update_section', {
+      section_id: purpose,
+      body: 'Plans routes for vans and bikes. Runs nightly.',
+      reason: 'Bikes too.',
+    });
+    expect((await api('GET', `/projects/${id}`)).data.summary).toBe(
+      'Plans routes for vans and bikes.',
+    );
+
+    // An agent proposes a summary and a name; a person approves; then it stays put.
+    const prop = await call('update_project', {
+      project: 'route-planner',
+      name: 'Route planner',
+      summary: 'Plans the nightly delivery routes for vans and bikes.',
+      reason: 'Say when and for whom.',
+    });
+    expect(prop.text).toContain('Proposed changing project "Route Planner"');
+    expect(prop.text).toContain('OpenPurpose Inbox');
+    const again = await call('update_project', { project: 'route-planner', summary: 'x', reason: 'x' });
+    expect(again.isError).toBe(true);
+    const ep = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'edit_project',
+    );
+    expect(ep).toMatchObject({ project_id: id, heading: 'Route planner' });
+    expect((await call('get_review', { proposal_id: ep.id })).text).toContain('new summary');
+    expect((await api('POST', `/proposals/${ep.id}/approve`, {})).status).toBe(200);
+    const approved = (await api('GET', `/projects/${id}`)).data;
+    expect(approved).toMatchObject({
+      name: 'Route planner',
+      summary: 'Plans the nightly delivery routes for vans and bikes.',
+      summary_auto: false,
+    });
+    await admin.call('update_section', { section_id: purpose, body: 'Something else.', reason: 'x' });
+    expect((await api('GET', `/projects/${id}`)).data.summary).toBe(
+      'Plans the nightly delivery routes for vans and bikes.',
+    );
+
+    // An empty summary follows the purpose again; an editor's change applies right away.
+    const reset = await admin.call('update_project', { project: 'logistics/route-planner', summary: '', reason: 'x' });
+    expect(reset.text).toContain('following the purpose');
+    expect((await api('GET', `/projects/${id}`)).data.summary).toBe('Something else.');
+
+    // create_project takes its own summary and says what to do next.
+    const fresh = await call('create_project', {
+      name: 'Depot Scanner',
+      summary: 'Scans parcels at the depot.',
+      purpose: 'Scans parcels as they arrive.',
+    });
+    expect(fresh.text).toContain('.openpurpose.json');
+    const scanner = (await api('GET', '/projects?q=depot')).data.find((x: any) => x.slug === 'depot-scanner');
+    expect(scanner).toMatchObject({ summary: 'Scans parcels at the depot.', summary_auto: false });
+
+    await api('DELETE', `/projects/${scanner.id}`);
+    await api('DELETE', `/projects/${id}`);
+    await client.close();
+    await admin.client.close();
   });
 
   it('lets agents propose a document with its first sections, which a person creates by approving', async () => {
@@ -1102,9 +1297,15 @@ describe('OpenPurpose with groups and organizations', () => {
       title: 'Runbook',
     });
     expect(runbook.status).toBe(201);
-    const empty = await call('get_context', { remote_url: HTTPS_REMOTE, path: 'src/app.ts' });
-    expect(empty.text).toContain('## Empty documents');
-    expect(empty.text).toContain(`Runbook \`[d:${runbook.data.id.slice(0, 8)} · propose]\``);
+    const empty = await call('get_context', { remote_url: HTTPS_REMOTE, path: '.' });
+    expect(empty.text).toContain('## Gaps you can fill');
+    expect(empty.text).toContain(
+      `Runbook \`[d:${runbook.data.id.slice(0, 8)} · propose]\` is empty.** Fix: \`add_section(document_id="${runbook.data.id.slice(0, 8)}")\``,
+    );
+    // Working on code, the gaps are only counted, so they don't pull the agent off its task.
+    const busy = await call('get_context', { remote_url: HTTPS_REMOTE, path: 'src/app.ts' });
+    expect(busy.text).not.toContain('## Gaps you can fill');
+    expect(busy.text).toMatch(/gaps? you could fill in OpenPurpose/);
     await client.close();
 
     // An editor's token creates it right away.
