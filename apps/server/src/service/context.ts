@@ -486,11 +486,14 @@ async function findGaps(
   }
   for (const b of ctx.blocks)
     if (!(b.scope && b.documents.length === 0))
-      for (const d of b.empty_documents)
+      for (const d of b.empty_documents) {
+        // An empty purpose already has its own gap above.
+        if (b === own && d.kind === 'purpose') continue;
         gaps.push({
           what: `${b.label}: ${d.title} \`[d:${id(d)} · ${d.mode}]\` is empty`,
           fix: `\`add_section(document_id="${id(d)}")\` with its first section`,
         });
+      }
   return gaps;
 }
 

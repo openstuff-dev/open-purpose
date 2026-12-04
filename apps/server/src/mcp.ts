@@ -76,7 +76,7 @@ import {
 
 /** Said after a write an admin let the agent skip review for. */
 const AUTO_APPROVED =
-  'An admin lets you skip review, so it reaches other agents now. Tell the user in one line.';
+  'An admin lets you skip review, so it reaches other agents now.';
 
 export const SERVER_INSTRUCTIONS = `OpenPurpose holds your organization's shared context: purpose, glossary, business logic,
 guidelines and learnings, layered from the organization to the project to the part of the code you are in.
@@ -327,10 +327,11 @@ export function createMcpServer(
         heading: string;
         scope_id: string | null;
         scope_slug: string | null;
+        organization_id: string | null;
         project_id: string | null;
         spec: { path_globs?: string[]; stacks?: string[]; repository_ids?: string[] } | null;
       }>(
-        `SELECT x.id, x.kind, x.heading, x.scope_id, sc.slug AS scope_slug, x.project_id,
+        `SELECT x.id, x.kind, x.heading, x.scope_id, sc.slug AS scope_slug, x.organization_id, x.project_id,
                 COALESCE(x.scope_spec, x.change_spec) AS spec
            FROM proposals x LEFT JOIN scopes sc ON sc.id = x.scope_id
           WHERE x.kind IN ('new_scope', 'edit_scope', 'archive_scope')
@@ -808,6 +809,7 @@ export function createMcpServer(
         if (r.status === 'applied' && r.proposal)
           return reply(
             `Approved automatically (proposal ${r.proposal.id.slice(0, 8)}). Section is now at version ${r.section.version}. ${AUTO_APPROVED}`,
+            { tell: 'what you changed' },
           );
         return r.status === 'applied'
           ? reply(`Applied. Section is now at version ${r.section.version}.`, {
@@ -847,6 +849,7 @@ export function createMcpServer(
         if (r.status === 'applied' && r.proposal)
           return reply(
             `Approved automatically (proposal ${r.proposal.id.slice(0, 8)}): added section ${r.section.id.slice(0, 8)}. ${AUTO_APPROVED}`,
+            { tell: 'what you added' },
           );
         return r.status === 'applied'
           ? reply(`Added section \`[s:${r.section.id.slice(0, 8)}]\`.`, { tell: 'what you added' })
@@ -1013,7 +1016,7 @@ export function createMcpServer(
           const next = `Add more sections with add_section(document_id="${d.id.slice(0, 8)}").`;
           return text(
             result.proposal
-              ? `Document "${d.title}" \`[d:${d.id.slice(0, 8)}]\` approved automatically in **${label}** with ${count(result.sections.length)} (proposal ${result.proposal.id.slice(0, 8)}). ${AUTO_APPROVED} ${next}`
+              ? `Document "${d.title}" \`[d:${d.id.slice(0, 8)}]\` approved automatically in **${label}** with ${count(result.sections.length)} (proposal ${result.proposal.id.slice(0, 8)}). ${AUTO_APPROVED} Tell the user in one line. ${next}`
               : `Created document "${d.title}" \`[d:${d.id.slice(0, 8)}]\` in **${label}** with ${count(result.sections.length)}. Tell the user in one line. ${next}`,
           );
         }
@@ -1123,6 +1126,7 @@ export function createMcpServer(
         if (p.auto_approved)
           return reply(
             `Learning approved automatically for **${target.label}** (proposal ${p.id.slice(0, 8)}). ${AUTO_APPROVED}`,
+            { tell: 'what the learning says' },
           );
         return reply(
           `Learning proposed for **${target.label}** (proposal ${p.id.slice(0, 8)}). It applies once a person approves it.`,
@@ -1615,7 +1619,13 @@ export function createMcpServer(
       )
     ).rows.filter((s) => meets(s.repository_ids));
     const proposals = (await openScopeProposals(db, level.organization_id, level.project_id))
-      .filter((x) => x.kind === 'new_scope' && x.project_id === level.project_id)
+      .filter(
+        // The same level only, as for the scopes above: a group proposal is no organization's.
+        (x) =>
+          x.kind === 'new_scope' &&
+          x.organization_id === level.organization_id &&
+          x.project_id === level.project_id,
+      )
       .map((x) => ({
         id: x.id,
         slug: `proposal ${x.id.slice(0, 8)}`,

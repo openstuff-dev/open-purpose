@@ -1401,6 +1401,25 @@ describe('OpenPurpose with groups and organizations', () => {
     expect(reset.text).toContain('following the purpose');
     expect((await api('GET', `/projects/${id}`)).data.summary).toBe('Something else.');
 
+    // A proposal that changes only the websites still takes a summary the reviewer writes in.
+    const sites = await call('update_project', {
+      project: 'route-planner',
+      websites: [{ label: 'Docs', url: 'https://routes.example.com' }],
+      reason: 'The docs site.',
+    });
+    expect(sites.isError).toBe(false);
+    const sp = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'edit_project',
+    );
+    expect(sp.change_spec.fields).toEqual(['websites']);
+    expect(
+      (await api('POST', `/proposals/${sp.id}/approve`, { body: 'Routes for every van.' })).status,
+    ).toBe(200);
+    expect((await api('GET', `/projects/${id}`)).data).toMatchObject({
+      summary: 'Routes for every van.',
+      websites: [{ label: 'Docs', url: 'https://routes.example.com' }],
+    });
+
     // create_project takes its own summary and says what to do next.
     const fresh = await call('create_project', {
       name: 'Depot Scanner',

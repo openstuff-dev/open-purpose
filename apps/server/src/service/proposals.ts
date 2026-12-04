@@ -1057,6 +1057,23 @@ export async function approveProposal(
   });
 }
 
+/**
+ * A project or scope change applies only the fields it names. When someone edits its name or text
+ * (a revision, or while approving), that field joins them, so the edit isn't dropped.
+ */
+export function withTextFields(
+  p: Pick<Proposal, 'kind' | 'change_spec'>,
+  headingChanged: boolean,
+  bodyChanged: boolean,
+): ChangeSpec | null {
+  if ((p.kind !== 'edit_project' && p.kind !== 'edit_scope') || !p.change_spec)
+    return p.change_spec;
+  const fields = new Set(p.change_spec.fields);
+  if (headingChanged) fields.add('name');
+  if (bodyChanged) fields.add(p.kind === 'edit_project' ? 'summary' : 'description');
+  return { ...p.change_spec, fields: [...fields] };
+}
+
 /** What approving made: a section, a scope, or a document with its sections. */
 export interface Approval {
   proposal: Proposal;
@@ -1085,6 +1102,13 @@ async function applyApproval(
   const heading = keepsText ? p.heading : input.heading?.trim() || p.heading;
   const body = keepsText ? p.body : (input.body ?? p.body);
   let revision = p.revision;
+  // A name or text edited while approving changes that field too, whatever the agent proposed.
+  const changeSpec = withTextFields(p, heading !== p.heading, body !== p.body);
+  if (changeSpec !== p.change_spec)
+    await c.query('UPDATE proposals SET change_spec = $2::jsonb WHERE id = $1', [
+      id,
+      JSON.stringify(changeSpec),
+    ]);
   if (heading !== p.heading || body !== p.body) {
     // Edits made while approving become a revision too, so the history shows what was changed.
     revision = await insertRevision(c, a, p, heading, body, 'Edited while approving');
@@ -1170,7 +1194,7 @@ async function applyApproval(
     }
   } else if (p.kind === 'edit_project') {
     if (!p.project_id) throw new AppError('conflict', 'The project this proposal changes no longer exists');
-    const spec = p.change_spec ?? { fields: ['name', 'summary'] };
+    const spec = changeSpec ?? { fields: ['name', 'summary'] };
     const current = await getProject(c, a, p.project_id);
     project = await applyProjectChange(c, current, heading, body, spec);
   } else if (p.kind === 'edit_scope' || p.kind === 'archive_scope') {
@@ -1179,8 +1203,8 @@ async function applyApproval(
     if (p.kind === 'archive_scope') {
       scope = await archiveScopeRow(c, current, a.actor.id);
     } else {
-      const f = new Set(p.change_spec?.fields ?? ['name', 'description']);
-      const spec = p.change_spec;
+      const f = new Set(changeSpec?.fields ?? ['name', 'description']);
+      const spec = changeSpec;
       let repositoryIds: string[] | undefined;
       if (f.has('repository_ids')) {
         // An empty list unbinds it. A repository removed since then must not turn the binding into

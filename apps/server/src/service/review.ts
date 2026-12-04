@@ -18,6 +18,7 @@ import {
   insertRevision,
   isOpen,
   resolveProposalRef,
+  withTextFields,
 } from './proposals.js';
 import type { Proposal } from './types.js';
 import type {
@@ -296,6 +297,12 @@ export async function reviseProposal(
     if (p.kind === 'new_document') documentSections(input.body);
     if (p.kind === 'new_scope') scopeText(input.body);
     const revision = await insertRevision(c, a, p, heading, input.body, input.note ?? '');
+    const spec = withTextFields(p, heading !== p.heading, input.body !== p.body);
+    if (spec !== p.change_spec)
+      await c.query('UPDATE proposals SET change_spec = $2::jsonb WHERE id = $1', [
+        p.id,
+        JSON.stringify(spec),
+      ]);
     if (p.status === 'changes_requested' && isAuthor(a, p)) {
       await c.query("UPDATE proposals SET status = 'pending' WHERE id = $1", [p.id]);
     }
