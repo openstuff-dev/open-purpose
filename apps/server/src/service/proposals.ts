@@ -638,6 +638,17 @@ export async function proposeScope(
 ): Promise<ScopeResult> {
   if (!input.name.trim()) throw badRequest('name is required');
   const lv = await resolveLevel(db, level);
+  // An archived scope keeps its slug, and list_scopes doesn't show it: say so.
+  const archived = await db.query<{ name: string }>(
+    `SELECT name FROM scopes WHERE organization_id IS NOT DISTINCT FROM $1 AND project_id IS NOT DISTINCT FROM $2
+        AND slug = $3 AND archived_at IS NOT NULL`,
+    [lv.organization_id, lv.project_id, input.slug?.trim() || slugify(input.name)],
+  );
+  if (archived.rows[0])
+    throw new AppError(
+      'conflict',
+      `Scope "${archived.rows[0].name}" was archived and keeps this name. Ask the user to restore it in the web UI (the scope's page, Restore), or choose another name.`,
+    );
   if (a.canEdit(lv.organization_id)) {
     return { status: 'applied', scope: await createScope(db, a, lv, input) };
   }

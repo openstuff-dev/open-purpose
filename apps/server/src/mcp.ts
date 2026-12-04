@@ -1610,31 +1610,50 @@ export function createMcpServer(
     const mine = rule.repository_ids ?? [];
     const meets = (theirs: string[]) =>
       !mine.length || !theirs.length || theirs.some((id) => mine.includes(id));
-    const scopes = (
+    const all = (
       await db.query<Scope>(
         `SELECT ${SCOPE_COLS} FROM scopes
           WHERE organization_id IS NOT DISTINCT FROM $1 AND project_id IS NOT DISTINCT FROM $2
             AND archived_at IS NULL AND id IS DISTINCT FROM $3::uuid`,
         [level.organization_id, level.project_id, except],
       )
-    ).rows.filter((s) => meets(s.repository_ids));
+    ).rows;
+    const scopes = all.filter((s) => meets(s.repository_ids));
     const proposals = (await openScopeProposals(db, level.organization_id, level.project_id))
+      // The same level only, as for the scopes above: a group proposal is no organization's.
       .filter(
-        // The same level only, as for the scopes above: a group proposal is no organization's.
-        (x) =>
-          x.kind === 'new_scope' &&
-          x.organization_id === level.organization_id &&
-          x.project_id === level.project_id,
+        (x) => x.organization_id === level.organization_id && x.project_id === level.project_id,
       )
-      .map((x) => ({
-        id: x.id,
-        slug: `proposal ${x.id.slice(0, 8)}`,
-        name: x.heading,
-        project_id: x.project_id,
-        path_globs: x.spec?.path_globs ?? [],
-        stacks: x.spec?.stacks ?? [],
-        repository_ids: x.spec?.repository_ids ?? [],
-      }))
+      .flatMap((x) => {
+        const slug = `proposal ${x.id.slice(0, 8)}`;
+        if (x.kind === 'new_scope')
+          return [
+            {
+              id: x.id,
+              slug,
+              name: x.heading,
+              project_id: x.project_id,
+              path_globs: x.spec?.path_globs ?? [],
+              stacks: x.spec?.stacks ?? [],
+              repository_ids: x.spec?.repository_ids ?? [],
+            },
+          ];
+        // A pending change that moves another scope counts with where it would move it.
+        const cur = all.find((s) => s.id === x.scope_id);
+        if (x.kind !== 'edit_scope' || !cur) return [];
+        if (!x.spec?.path_globs && !x.spec?.stacks && !x.spec?.repository_ids) return [];
+        return [
+          {
+            id: x.id,
+            slug,
+            name: `${cur.name} (as changed by ${slug})`,
+            project_id: x.project_id,
+            path_globs: x.spec.path_globs ?? cur.path_globs,
+            stacks: x.spec.stacks ?? cur.stacks,
+            repository_ids: x.spec.repository_ids ?? cur.repository_ids,
+          },
+        ];
+      })
       .filter((x) => meets(x.repository_ids));
     const found: ScopeOverlap[] = [
       ...scopeOverlaps(rule, scopes),
@@ -2049,7 +2068,10 @@ export function createMcpServer(
         slug: z.string().optional().describe('Lower-case, dashes; derived from name when omitted'),
         summary: z
           .string()
-          .describe('One sentence other agents see in project lists: what it does and for whom'),
+          .optional()
+          .describe(
+            'One sentence other agents see in project lists: what it does and for whom. Omitted, it follows the first sentence of the purpose',
+          ),
         purpose: z
           .string()
           .describe(

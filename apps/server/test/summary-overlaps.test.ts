@@ -1,14 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { isPlaceholder, summaryFrom } from '../src/domain/summary.js';
 import { scopeOverlaps } from '../src/domain/scopes.js';
+import { SETUP_TASK } from '../src/service/context.js';
 
 describe('summaryFrom', () => {
   it('takes the first sentence as plain text', () => {
-    expect(summaryFrom('Plans **delivery routes** for [[term:Driver|drivers]]. Runs nightly.')).toBe(
-      'Plans delivery routes for drivers.',
-    );
+    expect(
+      summaryFrom('Plans **delivery routes** for [[term:Driver|drivers]]. Runs nightly.'),
+    ).toBe('Plans delivery routes for drivers.');
     expect(summaryFrom('## What\n\n- Sends [invoices](https://x) e.g. 100 a day. More.')).toBe(
       'Sends invoices e.g. 100 a day.',
+    );
+  });
+
+  it('keeps underscores inside identifiers', () => {
+    expect(summaryFrom('Serves the user_account_api for _all_ apps.')).toBe(
+      'Serves the user_account_api for all apps.',
+    );
+    expect(summaryFrom('Reads max_retry_count and __strong__ text.')).toBe(
+      'Reads max_retry_count and strong text.',
     );
   });
 
@@ -52,5 +62,26 @@ describe('scopeOverlaps', () => {
     ]);
     expect(scopeOverlaps({ path_globs: ['apps/**'] }, [web])).toMatchObject([{ kind: 'contains' }]);
     expect(scopeOverlaps({ path_globs: ['apps/server/**'] }, [web])).toEqual([]);
+  });
+});
+
+describe('SETUP_TASK', () => {
+  it('matches work on the project context, not ordinary coding tasks', () => {
+    for (const task of [
+      'set up OpenPurpose',
+      'describe this project',
+      'tidy the context of this repository',
+      'update the project summary',
+      'init-openpurpose',
+    ])
+      expect(SETUP_TASK.test(task), task).toBe(true);
+    for (const task of [
+      'fix variable scope bug in parser',
+      'add summary row to invoice report',
+      'clean up dead code',
+      'set up CI caching',
+      'describe the purpose field in the API docs',
+    ])
+      expect(SETUP_TASK.test(task), task).toBe(false);
   });
 });

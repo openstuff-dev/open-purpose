@@ -206,7 +206,10 @@ export async function updateProject(
   try {
     return await tx(db, async (c) => {
       // A summary set by hand stays; an empty one follows the purpose again.
-      const auto = input.summary === undefined ? cur.summary_auto : !input.summary.trim();
+      // A form sends the summary it shows: unchanged, it keeps following the purpose.
+      const given = input.summary?.trim();
+      const auto =
+        given === undefined || (given && given === cur.summary) ? cur.summary_auto : !given;
       const summary =
         input.summary === undefined
           ? cur.summary
@@ -259,7 +262,9 @@ export async function applyProjectChange(
   spec: ChangeSpec,
 ): Promise<Project> {
   const f = new Set(spec.fields);
-  const auto = f.has('summary') ? !summary.trim() : cur.summary_auto;
+  // The summary it already has keeps following the purpose, if it did.
+  const same = !!summary.trim() && summary.trim() === cur.summary;
+  const auto = f.has('summary') && !same ? !summary.trim() : cur.summary_auto;
   const nextSummary = !f.has('summary')
     ? cur.summary
     : auto

@@ -105,8 +105,8 @@ export interface Gap {
 }
 
 /** Tasks about OpenPurpose itself, which get every gap in full. */
-const SETUP_TASK =
-  /\b(describ|set ?up|setup|onboard|init-openpurpose|tidy|clean ?up|populat|document(?:ing)? (?:the|this) project|scopes?|summary|purpose|glossary|openpurpose)/i;
+export const SETUP_TASK =
+  /\b(openpurpose|init-openpurpose|tidy-context|describe-project|(?:describe|document|onboard|set ?up|tidy|clean ?up|populate)\b.{0,30}\b(?:the|this|our) (?:project|repo(?:sitory)?|context|organi[sz]ation)\b|project (?:summary|purpose|scopes)\b)/i;
 
 export interface ContextApi extends ApiSpecMeta {
   /** "org/slug" of the project the API belongs to. */

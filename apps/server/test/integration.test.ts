@@ -1206,6 +1206,16 @@ describe('OpenPurpose with groups and organizations', () => {
       remote_url: HTTPS_REMOTE,
     });
     expect(upd.text).toContain('Proposed changing scope `mobile-app`');
+    const ontoPending = await admin.call('create_scope', {
+      name: 'Apps mobile',
+      description: 'x',
+      paths: ['apps/mobile/**'],
+      matching_files: 40,
+      reason: 'x',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(ontoPending.isError).toBe(true);
+    expect(ontoPending.text).toContain('Mobile app (as changed by proposal');
     const busy = await call('archive_scope', {
       scope: 'mobile-app',
       reason: 'Gone.',
@@ -1265,6 +1275,15 @@ describe('OpenPurpose with groups and organizations', () => {
       remote_url: HTTPS_REMOTE,
     });
     expect(missing.isError).toBe(true);
+    const sameName = await call('create_scope', {
+      name: 'Mobile app',
+      description: 'Again.',
+      stacks: ['react-native'],
+      reason: 'x',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(sameName.isError).toBe(true);
+    expect(sameName.text).toContain('was archived');
 
     // Archiving twice at once: one wins, the other changes nothing, and restore brings all back.
     expect((await api('POST', `/scopes/${scopeId}/restore`, {})).status).toBe(200);
@@ -1355,6 +1374,12 @@ describe('OpenPurpose with groups and organizations', () => {
     expect(await summaryNow()).toBe('');
     await api('PATCH', `/documents/${full.document_id}`, { disabled: false });
     expect(await summaryNow()).toBe('Plans routes for vans and bikes.');
+    // A rename from the settings form sends the summary it shows: it keeps following the purpose.
+    const renamed = await api('PATCH', `/projects/${id}`, {
+      name: 'Route Planner',
+      summary: 'Plans routes for vans and bikes.',
+    });
+    expect(renamed.data.summary_auto).toBe(true);
 
     // An agent proposes a summary and a name; a person approves; then it stays put.
     const prop = await call('update_project', {
@@ -1432,6 +1457,14 @@ describe('OpenPurpose with groups and organizations', () => {
     );
     expect(scanner).toMatchObject({ summary: 'Scans parcels at the depot.', summary_auto: false });
 
+    // Without a summary, it follows the purpose.
+    await call('create_project', { name: 'Yard Map', purpose: 'Maps the yard. Updated hourly.' });
+    const yard = (await api('GET', '/projects?q=yard')).data.find(
+      (x: any) => x.slug === 'yard-map',
+    );
+    expect(yard).toMatchObject({ summary: 'Maps the yard.', summary_auto: true });
+
+    await api('DELETE', `/projects/${yard.id}`);
     await api('DELETE', `/projects/${scanner.id}`);
     await api('DELETE', `/projects/${id}`);
     await client.close();

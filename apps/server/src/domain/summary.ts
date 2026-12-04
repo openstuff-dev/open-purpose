@@ -35,7 +35,9 @@ export function summaryFrom(body: string): string {
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/(\*\*|__|\*|_|`)(.+?)\1/g, '$2');
+    .replace(/(\*\*|\*|`)(.+?)\1/g, '$2')
+    // Underscores only at word edges: user_account_api stays as it is.
+    .replace(/(?<!\w)(__|_)(?!\s)(.+?)(?<!\s)\1(?!\w)/g, '$2');
   // A sentence ends before a capital, so "e.g. 100" doesn't end it.
   const sentence = (/^.+?[.!?](?=\s+[\p{Lu}"'(]|$)/u.exec(text))?.[0] ?? text;
   if (sentence.length <= MAX) return sentence;
