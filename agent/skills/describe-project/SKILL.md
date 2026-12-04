@@ -54,8 +54,8 @@ Ask: "Anything wrong or missing?" Wait for the answer.
 
 ## 4. Write it
 
-- **Each scope**: one `create_scope` call with `paths` and/or `stacks`, a `description` (what this part is, and which rules belong here and not elsewhere) and its rules as `sections`. One rule per section: the heading states the rule in one line, the body says what to do and why, with a short example from the code. When the project has several repositories and the paths could match in another one, pass `this_repository_only: true`.
-- **Existing scopes**: `update_scope` for corrections and `archive_scope` for scopes that no longer fit, each with a reason.
+- **Each scope**: before you send its paths, count the files they match, e.g. `git ls-files -- 'apps/web/**' | wc -l`, and fix any glob that matches nothing. Then one `create_scope` call with `paths` and/or `stacks`, `matching_files` (the count), a `description` (what this part is, and which rules belong here and not elsewhere) and its rules as `sections`. One rule per section: the heading states the rule in one line, the body says what to do and why, with a short example from the code. When the project has several repositories and the paths could match in another one, pass `this_repository_only: true`.
+- **Existing scopes**: `update_scope` for corrections (with `matching_files` when you change the paths) and `archive_scope` for scopes that no longer fit, each with a reason.
 - **The project**: fill an empty purpose with `update_section` or `add_section`. Its first sentence becomes the summary other agents see in project lists; when that sentence doesn't say what the project does and for whom, set the summary with `update_project`. Add repository-wide rules to the project's Guidelines with `add_section`, and propose a missing glossary or business logic with `propose_document`.
 - Link projects and domain terms with `[[...]]`.
 

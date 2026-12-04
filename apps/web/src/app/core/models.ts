@@ -338,6 +338,8 @@ export interface Proposal {
     path?: string | null;
     stacks?: string[];
     manifests?: string[];
+    /** Scope proposals: how many files the paths match, as the agent counted them. */
+    matching_files?: number | null;
   };
   created_by: string | null;
   created_by_name: string | null;

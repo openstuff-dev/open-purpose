@@ -411,7 +411,7 @@ scopes and refreshes the project summary.
 |---|---|
 | `get_context` | The rules for a repo + path + manifest, from workspace to scope, with document and section ids and modes. With `path: "."` or a setup task it lists the **gaps you can fill** (no purpose, no summary, no glossary, a folder with its own manifest and no scope, empty documents), each with the call that fills it; otherwise it only counts them |
 | `propose_learning` | File a correction as a learning under the most specific matching scope (or `level`: project, organization, workspace) |
-| `create_scope` | Suggest a scope for a part of the project (paths, stacks, one repository) or a kind of code across the organization; a person approves it, editors' tokens create it right away. Refused when a scope or pending proposal already covers the same path or stack |
+| `create_scope` | Suggest a scope for a part of the project (paths, stacks, one repository) or a kind of code across the organization; a person approves it, editors' tokens create it right away. Refused when a scope or pending proposal already covers the same path or stack, or when the agent's `matching_files` count says its paths match nothing |
 | `update_scope`, `archive_scope` | Correct a scope's name, description, paths, stacks or repository, or retire it (it stops applying and its documents are disabled until a person restores it). Proposals for agents, direct for editors |
 | `update_project` | Change a project's name, summary or websites. The summary follows the purpose's first sentence until someone sets it; `""` makes it follow again |
 | `resolve_project`, `register_repository`, `create_project` | Find or register the project for a repo |

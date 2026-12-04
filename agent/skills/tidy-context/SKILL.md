@@ -25,7 +25,7 @@ Look for:
 - **Contradictions**: two rules that disagree. Ask the person which one holds; don't guess.
 - **Outdated rules**: a rule about a library, command, folder or service the code no longer has. Check the code before you call it outdated.
 - **Misfiled rules**: a learning that became a standing guideline, a glossary term inside the guidelines, a rule in the project that only holds in one folder (or the other way round).
-- **Scopes that don't fit**: paths that match no folder any more, a stack the code no longer uses, two scopes for the same part, a name that says where the code is instead of what it is.
+- **Scopes that don't fit**: paths that match no file any more (check each with `git ls-files -- '<glob>' | wc -l`), a stack the code no longer uses, two scopes for the same part, a name that says where the code is instead of what it is.
 - **The project's name and summary**: does the summary say, in one sentence, what the project does and for whom? Does it match the purpose?
 
 ## 3. Show the plan
@@ -45,7 +45,7 @@ Ask: "Shall I make these changes?" Wait for the answer, and drop what they disag
 - Outdated or repeated section: `archive_section`, with the reason.
 - Section in the wrong document: `move_section` to the right document's `[d:…]` id. For a rule that belongs in a scope, move it to that scope's Guidelines.
 - Section that needs new wording: `update_section` with the complete new body.
-- Scope with wrong paths, stacks, name or description: `update_scope`. Paths and stacks replace the current lists.
+- Scope with wrong paths, stacks, name or description: `update_scope`. Paths and stacks replace the current lists; with new paths, send `matching_files`, the number of files they match.
 - Scope that no longer fits: first move the rules worth keeping with `move_section`, then `archive_scope`.
 - Summary or name: `update_project`. Send `summary: ""` to have it follow the purpose's first sentence again.
 

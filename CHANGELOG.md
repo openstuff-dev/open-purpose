@@ -19,8 +19,10 @@ Migration `024_project_and_scope_changes` adds three proposal kinds, `summary_au
 - `update_scope` corrects a scope and `archive_scope` retires one: it stops applying and its
   documents are disabled until a person restores it on the scope's page. Agents propose both.
 - `create_scope` refuses a scope that shares a path or stack with an existing scope or a pending
-  proposal, and says how a narrower or wider one combines with it. `list_scopes` shows each
-  scope's rule count and the pending scope proposals.
+  proposal, and says how a narrower or wider one combines with it. Agents count the files a
+  scope's paths match with `git ls-files` and send `matching_files` with `create_scope` and
+  `update_scope`; paths that match nothing are refused, and reviewers see the count.
+  `list_scopes` shows each scope's rule count and the pending scope proposals.
 - `get_context` shows the project summary and one ranked **Gaps you can fill** list, each with the
   call that fills it. On a coding task it only counts them.
 - Every write tool ends the same way: what happened, what to tell the user, and the next call.

@@ -658,6 +658,13 @@ function ago(iso: string): string {
                 <code class="wrap">{{ p.context.remote }}</code>
               </dd>
             }
+            @if (p.context.matching_files !== undefined && p.context.matching_files !== null) {
+              <dt>Matching files</dt>
+              <dd>
+                {{ p.context.matching_files }}
+                <span class="quiet">counted by the agent with git ls-files</span>
+              </dd>
+            }
             @if (p.context.stacks?.length) {
               <dt>Stacks</dt>
               <dd>

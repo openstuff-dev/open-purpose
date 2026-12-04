@@ -67,7 +67,12 @@ import {
   setResolved,
   waitingOn,
 } from './service/review.js';
-import { PROPOSABLE_DOC_KINDS, type DocumentSpec, type Level, type Scope } from './service/types.js';
+import {
+  PROPOSABLE_DOC_KINDS,
+  type DocumentSpec,
+  type Level,
+  type Scope,
+} from './service/types.js';
 
 /** Said after a write an admin let the agent skip review for. */
 const AUTO_APPROVED =
@@ -450,13 +455,15 @@ export function createMcpServer(
     },
     () =>
       run('list_organizations', () =>
-        Promise.resolve(json({
-          group: a.group.name,
-          yours: a.org(a.orgId)?.slug ?? null,
-          organizations: a.orgs
-            .filter((o) => !o.archived_at)
-            .map((o) => ({ slug: o.slug, name: o.name, readable: a.canRead(o.id) })),
-        })),
+        Promise.resolve(
+          json({
+            group: a.group.name,
+            yours: a.org(a.orgId)?.slug ?? null,
+            organizations: a.orgs
+              .filter((o) => !o.archived_at)
+              .map((o) => ({ slug: o.slug, name: o.name, readable: a.canRead(o.id) })),
+          }),
+        ),
       ),
   );
 
@@ -502,14 +509,12 @@ export function createMcpServer(
           throw new AppError('not_found', `Organization "${organization}" not found`);
         const rows = await listProjects(db, a, { q, organizationId: org?.id ?? null });
         return json(
-          rows
-            .slice(0, 50)
-            .map((p) => ({
-              ref: `${p.organization_slug}/${p.slug}`,
-              name: p.name,
-              summary: p.summary,
-              repositories: p.repository_count,
-            })),
+          rows.slice(0, 50).map((p) => ({
+            ref: `${p.organization_slug}/${p.slug}`,
+            name: p.name,
+            summary: p.summary,
+            repositories: p.repository_count,
+          })),
         );
       }),
   );
@@ -864,7 +869,9 @@ export function createMcpServer(
         reason: z
           .string()
           .min(1)
-          .describe('Why it should go, shown to the reviewer, e.g. "Repeats the Glossary term Scope"'),
+          .describe(
+            'Why it should go, shown to the reviewer, e.g. "Repeats the Glossary term Scope"',
+          ),
       },
     },
     (x) =>
@@ -887,7 +894,7 @@ export function createMcpServer(
     {
       title: 'Move section',
       description:
-        "Move a section to another document of your organization, e.g. a term from Guidelines into the Glossary, or a learning that became a guideline. It keeps its id and history. get_context shows document ids as [d:xxxxxxxx]. Moves now when both the section and the target document are \"open\"; otherwise it creates a proposal. Locked sections and documents are refused. When the target document doesn't exist yet, create it with propose_document first.",
+        'Move a section to another document of your organization, e.g. a term from Guidelines into the Glossary, or a learning that became a guideline. It keeps its id and history. get_context shows document ids as [d:xxxxxxxx]. Moves now when both the section and the target document are "open"; otherwise it creates a proposal. Locked sections and documents are refused. When the target document doesn\'t exist yet, create it with propose_document first.',
       inputSchema: {
         section_id: z
           .string()
@@ -1016,7 +1023,7 @@ export function createMcpServer(
           [
             `Document "${p.heading}" proposed for **${label}** with ${sections} (proposal ${p.id.slice(0, 8)}).`,
             'Tell the user in one line that you proposed it and that they can approve it in the OpenPurpose Inbox.',
-            "It exists once a person approves it, so add_section can't reach it yet. To change or add sections before then, call revise_proposal with the whole text: a \"## Heading\" line starts each section.",
+            'It exists once a person approves it, so add_section can\'t reach it yet. To change or add sections before then, call revise_proposal with the whole text: a "## Heading" line starts each section.',
           ].join(' '),
         );
       }),
@@ -1307,7 +1314,7 @@ export function createMcpServer(
             'No project resolved for this repository; pass project or remote_url.',
           );
         track.projectId = r.project.id;
-        const status = (x.status ?? 'todo');
+        const status = x.status ?? 'todo';
         const found = await listFindings(db, a, {
           projectId: r.project.id,
           path: folderOf(x.path),
@@ -1432,7 +1439,9 @@ export function createMcpServer(
       run('dismiss_finding', async (db, track) => {
         const f = await setFindingStatus(db, a, x.id, { status: 'dismissed', note: x.reason });
         track.projectId = f.project_id;
-        return text(`Finding \`${f.id.slice(0, 8)}\` "${f.title}" is dismissed. A person can reopen it.`);
+        return text(
+          `Finding \`${f.id.slice(0, 8)}\` "${f.title}" is dismissed. A person can reopen it.`,
+        );
       }),
   );
 
@@ -1632,6 +1641,38 @@ export function createMcpServer(
     );
   };
 
+  /**
+   * The server doesn't see the repository, so the agent counts the files a scope's paths match
+   * (git ls-files) and sends the number. 0 for a scope that only matches by path is refused: it
+   * would never apply. Returns a note for the reply.
+   */
+  const checkMatchingFiles = (
+    paths: string[] | undefined,
+    stacks: string[] | undefined,
+    matching: number | undefined,
+    projectLevel: boolean,
+  ): string => {
+    if (!paths?.length) return '';
+    const check = `git ls-files -- ${paths.map((g) => `'${g}'`).join(' ')} | wc -l`;
+    if (matching === undefined)
+      return ` Check that its paths match files with \`${check}\`, and send the count as matching_files next time.`;
+    if (matching > 0) return '';
+    if (projectLevel && !stacks?.length)
+      throw new AppError(
+        'bad_request',
+        `The paths match no file in this repository, so the scope would never apply. Fix the globs (check with \`${check}\`), or match by stacks instead.`,
+      );
+    return ' Its paths match no file in this repository; it applies through its stacks or in other repositories only.';
+  };
+  const matchingFiles = z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(
+      "How many files the paths match in this repository. Count them before you call, e.g. `git ls-files -- 'packages/lint/**' | wc -l`. 0 means the globs are wrong: fix them first.",
+    );
+
   registerTool(
     'create_scope',
     {
@@ -1639,7 +1680,7 @@ export function createMcpServer(
       description:
         'Suggest a new scope: a part of a project (some folders, stacks or one of its repositories) that needs its own guidelines and learnings, e.g. "Lint package" for packages/lint/**. Call list_scopes first: when a scope or a pending proposal already covers the part, change that one (update_scope, revise_proposal) instead. ' +
         'How it matches: paths for folders of this repository ("apps/web/**"); stacks for a technology wherever it appears ("angular"); paths with this_repository_only when the project has several repositories and the glob could match in another; level "organization" with stacks for rules several projects share. ' +
-        'Name it after what the code is ("Angular frontend"), not where it is. ' +
+        'Name it after what the code is ("Angular frontend"), not where it is. Before you call, count the files its paths match with git ls-files and send matching_files. ' +
         'Send its first guidelines as sections: a scope without rules changes nothing for agents. A person approves it, sections included; if your token can edit the organization, it is created right away. Pass the same project/remote_url you used for get_context.',
       inputSchema: {
         name: z.string().describe('Short name a person recognises, e.g. "Angular frontend"'),
@@ -1651,6 +1692,7 @@ export function createMcpServer(
           .array(z.string())
           .optional()
           .describe('Repo-relative path globs it covers, e.g. ["packages/lint/**"]'),
+        matching_files: matchingFiles,
         stacks: z
           .array(z.string())
           .optional()
@@ -1658,7 +1700,9 @@ export function createMcpServer(
         this_repository_only: z
           .boolean()
           .optional()
-          .describe('Bind it to the repository of remote_url, for a project with several repositories'),
+          .describe(
+            'Bind it to the repository of remote_url, for a project with several repositories',
+          ),
         sections: z
           .array(
             z.object({
@@ -1709,9 +1753,13 @@ export function createMcpServer(
         let repositoryIds: string[] | undefined;
         if (x.this_repository_only) {
           if (!level.project_id || !r.remote)
-            throw new AppError('bad_request', 'this_repository_only needs a project and remote_url.');
+            throw new AppError(
+              'bad_request',
+              'this_repository_only needs a project and remote_url.',
+            );
           repositoryIds = [await repositoryOf(db, level.project_id, r.remote.key, label)];
         }
+        const matched = checkMatchingFiles(x.paths, x.stacks, x.matching_files, !!level.project_id);
         const rule = { path_globs: x.paths, stacks: x.stacks };
         const notes = await checkOverlaps(db, level, rule, null);
         const result = await proposeScope(db, a, level, {
@@ -1723,11 +1771,11 @@ export function createMcpServer(
           repository_ids: repositoryIds,
           guidelines: x.sections,
           rationale: x.reason,
-          context: { remote: r.remote?.key ?? null },
+          context: { remote: r.remote?.key ?? null, matching_files: x.matching_files ?? null },
         });
         const n = x.sections?.length ?? 0;
         const sent = `${n} guideline${n === 1 ? '' : 's'}`;
-        const overlap = notes.length ? ` ${notes.join(' ')}` : '';
+        const overlap = `${notes.length ? ` ${notes.join(' ')}` : ''}${matched}`;
         if (result.status === 'proposed') {
           return reply(
             `Scope \`${result.proposal.scope_spec?.slug}\` proposed for **${label}** with ${sent} (proposal ${result.proposal.id.slice(0, 8)}).${overlap}`,
@@ -1761,7 +1809,7 @@ export function createMcpServer(
       title: 'Update scope',
       description:
         'Correct a scope instead of adding a second one: its name, description, paths, stacks, or the repository it is bound to. ' +
-        'Send only what changes; paths and stacks replace the current lists. Find the scope with list_scopes. ' +
+        'Send only what changes; paths and stacks replace the current lists, and with new paths send matching_files (count them with git ls-files). Find the scope with list_scopes. ' +
         'Editors change it right away; otherwise a person approves it in the Inbox. To add rules to it, use add_section with its document id from get_context.',
       inputSchema: {
         scope: z.string().describe('The scope slug from list_scopes, e.g. "angular-frontend"'),
@@ -1774,6 +1822,7 @@ export function createMcpServer(
           .array(z.string())
           .optional()
           .describe('The complete new list of path globs, e.g. ["apps/web/**"]; [] removes them'),
+        matching_files: matchingFiles,
         stacks: z
           .array(z.string())
           .optional()
@@ -1781,7 +1830,9 @@ export function createMcpServer(
         this_repository_only: z
           .boolean()
           .optional()
-          .describe('true: bind it to the repository of remote_url only. false: any repository of the project.'),
+          .describe(
+            'true: bind it to the repository of remote_url only. false: any repository of the project.',
+          ),
         reason: z.string().min(1).describe('Why it should change, shown to the reviewer'),
         project: locate.project,
         remote_url: locate.remote_url,
@@ -1797,7 +1848,10 @@ export function createMcpServer(
         if (x.this_repository_only === false) repositoryIds = [];
         if (x.this_repository_only) {
           if (!scope.project_id || !r.remote)
-            throw new AppError('bad_request', 'this_repository_only needs a project scope and remote_url.');
+            throw new AppError(
+              'bad_request',
+              'this_repository_only needs a project scope and remote_url.',
+            );
           repositoryIds = [await repositoryOf(db, scope.project_id, r.remote.key, scope.name)];
         }
         const paths = x.paths ?? scope.path_globs;
@@ -1807,6 +1861,9 @@ export function createMcpServer(
             'bad_request',
             'A scope needs paths, stacks or a repository, or it never applies. To retire it, call archive_scope.',
           );
+        const matched = x.paths
+          ? checkMatchingFiles(x.paths, stacks, x.matching_files, !!scope.project_id)
+          : '';
         const notes =
           x.paths || x.stacks
             ? await checkOverlaps(
@@ -1823,13 +1880,19 @@ export function createMcpServer(
           stacks: x.stacks,
           repository_ids: repositoryIds,
           rationale: x.reason,
-          context: { remote: r.remote?.key ?? null },
+          context: {
+            remote: r.remote?.key ?? null,
+            ...(x.paths ? { matching_files: x.matching_files ?? null } : {}),
+          },
         });
-        const overlap = notes.length ? ` ${notes.join(' ')}` : '';
+        const overlap = `${notes.length ? ` ${notes.join(' ')}` : ''}${matched}`;
         if (result.status === 'proposed')
           return reply(
             `Proposed changing scope \`${scope.slug}\` (proposal ${result.proposal.id.slice(0, 8)}).${overlap}`,
-            { tell: PROPOSED_TELL, next: 'to adjust it before review, call revise_proposal with its new description.' },
+            {
+              tell: PROPOSED_TELL,
+              next: 'to adjust it before review, call revise_proposal with its new description.',
+            },
           );
         return reply(
           `${result.proposal ? `Approved automatically (proposal ${result.proposal.id.slice(0, 8)}): changed` : 'Changed'} scope \`${result.scope.slug}\`. ${result.proposal ? AUTO_APPROVED : ''}${overlap}`.trim(),
@@ -1850,7 +1913,9 @@ export function createMcpServer(
         reason: z
           .string()
           .min(1)
-          .describe('Why it should go, shown to the reviewer, e.g. "The folder packages/old was deleted"'),
+          .describe(
+            'Why it should go, shown to the reviewer, e.g. "The folder packages/old was deleted"',
+          ),
         project: locate.project,
         remote_url: locate.remote_url,
       },
@@ -1892,10 +1957,14 @@ export function createMcpServer(
         summary: z
           .string()
           .optional()
-          .describe('One sentence: what the project does and for whom. "" follows the purpose again.'),
+          .describe(
+            'One sentence: what the project does and for whom. "" follows the purpose again.',
+          ),
         websites: websitesSchema
           .optional()
-          .describe('The complete new list of websites where it runs, e.g. [{"label": "Production", "url": "https://..."}]'),
+          .describe(
+            'The complete new list of websites where it runs, e.g. [{"label": "Production", "url": "https://..."}]',
+          ),
         reason: z.string().min(1).describe('Why it should change, shown to the reviewer'),
       },
     },
@@ -1942,7 +2011,9 @@ export function createMcpServer(
           .describe('One sentence other agents see in project lists: what it does and for whom'),
         purpose: z
           .string()
-          .describe("What the project does, who uses it and what good looks like, in the user's words"),
+          .describe(
+            "What the project does, who uses it and what good looks like, in the user's words",
+          ),
         remote_url: z.string().optional().describe('Repository to map to the project'),
       },
     },
