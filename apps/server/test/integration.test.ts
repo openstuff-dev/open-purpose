@@ -1068,18 +1068,68 @@ describe('OpenPurpose with groups and organizations', () => {
     expect(dup.isError).toBe(true);
     expect(dup.text).toContain('update_scope(scope="mobile-app")');
 
-    // Paths that match no file are refused: the agent counts them, the server can't see the code.
+    // The agent counts the files its paths match. 0 is refused where the count covers every
+    // repository the scope applies to: here one bound to this repository.
     const { client, call } = await mcp(t.jonas);
     const nothing = await call('create_scope', {
       name: 'Mobile screens',
       description: 'The screens.',
       paths: ['mobile/screen/**'],
       matching_files: 0,
+      this_repository_only: true,
       reason: 'Screens have their own rules.',
       remote_url: HTTPS_REMOTE,
     });
     expect(nothing.isError).toBe(true);
     expect(nothing.text).toContain("git ls-files -- 'mobile/screen/**' | wc -l");
+    // The project has a second repository, so a project-wide scope may match there: a note only.
+    const elsewhere = await admin.call('create_scope', {
+      name: 'Web client',
+      description: 'The web client.',
+      paths: ['web/**'],
+      matching_files: 0,
+      reason: 'Its own rules.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(elsewhere.isError).toBe(false);
+    expect(elsewhere.text).toContain('check that they match in the other repositories');
+    const scopeBySlug = async (slug: string) =>
+      (await api('GET', `/scopes?project_id=${projectId}`)).data.find((x: any) => x.slug === slug);
+    await api('DELETE', `/scopes/${(await scopeBySlug('web-client')).id}`);
+
+    // Scopes bound to different repositories may share a path: they never meet.
+    const repos = (await api('GET', `/projects/${projectId}`)).data.repositories;
+    const other = repos.find((x: any) => x.remote_key.endsWith('customer-portal-api'));
+    const apiWeb = await api('POST', '/scopes', {
+      project_id: projectId,
+      name: 'API web',
+      path_globs: ['web/**'],
+      repository_ids: [other.id],
+    });
+    const portalWeb = await admin.call('create_scope', {
+      name: 'Portal web',
+      description: 'The portal web folder.',
+      paths: ['web/**'],
+      matching_files: 3,
+      this_repository_only: true,
+      reason: 'Its own rules.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(portalWeb.isError).toBe(false);
+    expect(portalWeb.text).toContain('Created scope `portal-web`');
+    // Unbound, it would meet both.
+    const unbound = await admin.call('create_scope', {
+      name: 'Any web',
+      description: 'x',
+      paths: ['web/**'],
+      matching_files: 3,
+      reason: 'x',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(unbound.isError).toBe(true);
+    await api('DELETE', `/scopes/${apiWeb.data.id}`);
+    await api('DELETE', `/scopes/${(await scopeBySlug('portal-web')).id}`);
+
     const uncounted = await admin.call('create_scope', {
       name: 'Mobile tests',
       description: 'The tests.',
@@ -1088,10 +1138,7 @@ describe('OpenPurpose with groups and organizations', () => {
       remote_url: HTTPS_REMOTE,
     });
     expect(uncounted.text).toContain('send the count as matching_files');
-    await api(
-      'DELETE',
-      `/scopes/${(await api('GET', `/scopes?project_id=${projectId}`)).data.find((x: any) => x.slug === 'mobile-tests').id}`,
-    );
+    await api('DELETE', `/scopes/${(await scopeBySlug('mobile-tests')).id}`);
 
     // A narrower one is fine, with a note on how the two combine; pending ones aren't repeated.
     const narrow = await call('create_scope', {
@@ -1134,7 +1181,23 @@ describe('OpenPurpose with groups and organizations', () => {
       reason: 'The app moved.',
       remote_url: HTTPS_REMOTE,
     });
-    expect(wrong.isError).toBe(true);
+    expect(wrong.isError).toBe(false);
+    expect(wrong.text).toContain('check that they match in the other repositories');
+    await api(
+      'POST',
+      `/proposals/${(await api('GET', '/proposals?status=pending')).data.find((x: any) => x.kind === 'edit_scope').id}/reject`,
+      { note: 'Wrong folder.' },
+    );
+    // Bound to this repository only, the count covers it all: refused.
+    const wrongHere = await call('update_scope', {
+      scope: 'mobile-app',
+      paths: ['app/mobile/**'],
+      matching_files: 0,
+      this_repository_only: true,
+      reason: 'The app moved.',
+      remote_url: HTTPS_REMOTE,
+    });
+    expect(wrongHere.isError).toBe(true);
     const upd = await call('update_scope', {
       scope: 'mobile-app',
       paths: ['apps/mobile/**'],
@@ -1203,6 +1266,13 @@ describe('OpenPurpose with groups and organizations', () => {
     });
     expect(missing.isError).toBe(true);
 
+    // Archiving twice at once: one wins, the other changes nothing, and restore brings all back.
+    expect((await api('POST', `/scopes/${scopeId}/restore`, {})).status).toBe(200);
+    const twiceAtOnce = await Promise.all([
+      api('POST', `/scopes/${scopeId}/archive`, {}),
+      api('POST', `/scopes/${scopeId}/archive`, {}),
+    ]);
+    expect(twiceAtOnce.map((x) => x.status).sort()).toEqual([200, 409]);
     const back = await api('POST', `/scopes/${scopeId}/restore`, {});
     expect(back.status).toBe(200);
     expect(back.data.archived_at).toBeNull();
@@ -1212,6 +1282,27 @@ describe('OpenPurpose with groups and organizations', () => {
     expect(
       (await call('get_context', { remote_url: HTTPS_REMOTE, path: 'apps/mobile/App.tsx' })).text,
     ).toContain('Screens are functions');
+
+    // A proposal that binds the scope to a repository removed since can't be approved: it would
+    // otherwise make the scope apply to every repository of the project.
+    const TEMP_REMOTE = 'https://dev.azure.com/acme/Platform/_git/customer-portal-tmp';
+    const temp = (
+      await api('POST', `/projects/${projectId}/repositories`, { remote_url: TEMP_REMOTE })
+    ).data;
+    const bind = await call('update_scope', {
+      scope: 'mobile-app',
+      this_repository_only: true,
+      reason: 'Only the temp repository has it.',
+      remote_url: TEMP_REMOTE,
+    });
+    expect(bind.text).toContain('Proposed changing scope `mobile-app`');
+    const bp = (await api('GET', '/proposals?status=pending')).data.find(
+      (x: any) => x.kind === 'edit_scope',
+    );
+    await api('DELETE', `/repositories/${temp.id}`);
+    expect((await api('POST', `/proposals/${bp.id}/approve`, {})).status).toBe(409);
+    expect((await api('GET', `/scopes/${scopeId}`)).data.repository_ids).toEqual([]);
+    await api('POST', `/proposals/${bp.id}/reject`, { note: 'Repository is gone.' });
 
     const open = (await api('GET', '/proposals?status=pending')).data.find(
       (x: any) => x.kind === 'new_scope' && x.heading === 'Mobile screens',
@@ -1252,6 +1343,18 @@ describe('OpenPurpose with groups and organizations', () => {
     expect((await api('GET', `/projects/${id}`)).data.summary).toBe(
       'Plans routes for vans and bikes.',
     );
+
+    // Archiving, restoring, disabling and enabling the purpose all keep the summary in step.
+    const summaryNow = async () => (await api('GET', `/projects/${id}`)).data.summary;
+    const full = (await api('GET', `/sections/${purpose}`)).data;
+    expect((await api('POST', `/sections/${full.id}/archive`, {})).status).toBe(200);
+    expect(await summaryNow()).toBe('');
+    expect((await api('POST', `/sections/${full.id}/restore`, {})).status).toBe(200);
+    expect(await summaryNow()).toBe('Plans routes for vans and bikes.');
+    await api('PATCH', `/documents/${full.document_id}`, { disabled: true });
+    expect(await summaryNow()).toBe('');
+    await api('PATCH', `/documents/${full.document_id}`, { disabled: false });
+    expect(await summaryNow()).toBe('Plans routes for vans and bikes.');
 
     // An agent proposes a summary and a name; a person approves; then it stays put.
     const prop = await call('update_project', {

@@ -1087,13 +1087,15 @@ async function apply(run: Run): Promise<void> {
         p.document_spec ? JSON.stringify(p.document_spec) : null,
         id(ids.docs, p.target_document ?? null),
         p.target_position ?? null,
+        // A repository removed before the export keeps its old id, so approving still finds it gone
+        // instead of unbinding the scope.
         p.change_spec
           ? JSON.stringify({
               ...p.change_spec,
               ...(p.change_spec.repository_ids
                 ? {
-                    repository_ids: p.change_spec.repository_ids.flatMap(
-                      (k) => ids.repos.get(k) ?? [],
+                    repository_ids: p.change_spec.repository_ids.map(
+                      (k) => ids.repos.get(k) ?? k,
                     ),
                   }
                 : {}),

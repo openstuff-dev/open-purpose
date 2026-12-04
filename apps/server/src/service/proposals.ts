@@ -1181,20 +1181,29 @@ async function applyApproval(
     } else {
       const f = new Set(p.change_spec?.fields ?? ['name', 'description']);
       const spec = p.change_spec;
+      let repositoryIds: string[] | undefined;
+      if (f.has('repository_ids')) {
+        // An empty list unbinds it. A repository removed since then must not turn the binding into
+        // "any repository of the project" without anyone deciding that.
+        const proposed = spec?.repository_ids ?? [];
+        repositoryIds = (
+          await c.query<{ id: string }>(
+            'SELECT id FROM repositories WHERE id = ANY($1::uuid[]) AND project_id = $2',
+            [proposed, current.project_id],
+          )
+        ).rows.map((r) => r.id);
+        if (repositoryIds.length !== new Set(proposed).size)
+          throw new AppError(
+            'conflict',
+            'A repository this proposal binds the scope to was removed from the project since. Reject it; the agent can propose the change again.',
+          );
+      }
       scope = await updateScopeRow(c, current, {
         name: f.has('name') ? heading : undefined,
         description: f.has('description') ? body : undefined,
         path_globs: f.has('path_globs') ? spec?.path_globs : undefined,
         stacks: f.has('stacks') ? spec?.stacks : undefined,
-        // Repositories removed since the proposal was made are left out.
-        repository_ids: f.has('repository_ids')
-          ? (
-              await c.query<{ id: string }>(
-                'SELECT id FROM repositories WHERE id = ANY($1::uuid[]) AND project_id = $2',
-                [spec?.repository_ids ?? [], current.project_id],
-              )
-            ).rows.map((r) => r.id)
-          : undefined,
+        repository_ids: repositoryIds,
       });
     }
   } else if (p.kind === 'new_document') {

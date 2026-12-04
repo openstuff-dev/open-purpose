@@ -275,13 +275,13 @@ export async function archiveScopeRow(
   scope: Scope,
   actorId: string | null,
 ): Promise<Scope> {
-  if (scope.archived_at)
-    throw new AppError('conflict', `Scope "${scope.name}" is already archived`);
+  // Only one of two requests that both read it active archives it: the other changes nothing.
   const { rows } = await c.query<Scope>(
     `UPDATE scopes SET archived_at = now(), archived_by = $2, updated_at = now()
-      WHERE id = $1 RETURNING ${SCOPE_COLS}`,
+      WHERE id = $1 AND archived_at IS NULL RETURNING ${SCOPE_COLS}`,
     [scope.id, actorId],
   );
+  if (!rows[0]) throw new AppError('conflict', `Scope "${scope.name}" is already archived`);
   // The same moment marks the documents, so restoring enables only those it disabled.
   await c.query(
     `UPDATE documents SET disabled_at = (SELECT archived_at FROM scopes WHERE id = $1), disabled_by = $2
@@ -295,8 +295,13 @@ export async function archiveScopeRow(
 export async function restoreScope(db: Db, a: Access, id: string): Promise<Scope> {
   const cur = await getScope(db, a, id);
   a.requireEdit(cur.organization_id);
-  if (!cur.archived_at) throw new AppError('conflict', `Scope "${cur.name}" is not archived`);
   return tx(db, async (c) => {
+    // Locked, so an archive or restore running at the same time waits and then sees this one.
+    const { rows: locked } = await c.query<{ archived: boolean }>(
+      'SELECT archived_at IS NOT NULL AS archived FROM scopes WHERE id = $1 FOR UPDATE',
+      [cur.id],
+    );
+    if (!locked[0]?.archived) throw new AppError('conflict', `Scope "${cur.name}" is not archived`);
     await c.query(
       `UPDATE documents SET disabled_at = NULL, disabled_by = NULL
         WHERE scope_id = $1 AND disabled_at = (SELECT archived_at FROM scopes WHERE id = $1)`,
@@ -429,13 +434,17 @@ export async function setDocumentDisabled(
 ): Promise<Document> {
   const cur = await getDocument(db, a, id);
   a.requireEdit(cur.organization_id);
-  const { rows } = await db.query<Document>(
-    `UPDATE documents SET disabled_at = CASE WHEN $2 THEN COALESCE(disabled_at, now()) END,
-            disabled_by = CASE WHEN $2 THEN $3::uuid END
-      WHERE id = $1 RETURNING ${DOC_COLS}`,
-    [id, disabled, a.actor.id],
-  );
-  return rows[0];
+  return tx(db, async (c) => {
+    const { rows } = await c.query<Document>(
+      `UPDATE documents SET disabled_at = CASE WHEN $2 THEN COALESCE(disabled_at, now()) END,
+              disabled_by = CASE WHEN $2 THEN $3::uuid END
+        WHERE id = $1 RETURNING ${DOC_COLS}`,
+      [id, disabled, a.actor.id],
+    );
+    // A disabled purpose no longer gives the summary; enabled again, it does.
+    await refreshAutoSummary(c, id);
+    return rows[0];
+  });
 }
 
 export interface DocumentInput {
@@ -512,7 +521,11 @@ export async function updateDocument(
 export async function deleteDocument(db: Db, a: Access, id: string): Promise<void> {
   const cur = await getDocument(db, a, id);
   a.requireEdit(cur.organization_id);
-  await db.query('DELETE FROM documents WHERE id = $1', [id]);
+  await tx(db, async (c) => {
+    await c.query('DELETE FROM documents WHERE id = $1', [id]);
+    if (cur.kind === 'purpose' && cur.project_id && !cur.scope_id)
+      await refreshProjectSummary(c, cur.project_id);
+  });
 }
 
 /**
@@ -725,7 +738,11 @@ async function refreshAutoSummary(c: Queryable, documentId: string): Promise<voi
     [documentId],
   );
   const projectId = rows[0]?.project_id;
-  if (!projectId) return;
+  if (projectId) await refreshProjectSummary(c, projectId);
+}
+
+/** A project's summary, from its purpose again, unless someone set it by hand. */
+async function refreshProjectSummary(c: Queryable, projectId: string): Promise<void> {
   await c.query('UPDATE projects SET summary = $2 WHERE id = $1 AND summary_auto', [
     projectId,
     await purposeSummary(c, projectId),
@@ -760,6 +777,8 @@ export async function reorderSections(
         i,
       ]);
     }
+    // A purpose's first section gives the summary.
+    await refreshAutoSummary(c, documentId);
     return listSections(c, [documentId]);
   });
 }
@@ -826,6 +845,7 @@ export async function restoreSection(db: Db, a: Access, ref: string): Promise<Se
     ]);
     await syncLinks(c, s.id, s.body);
     await c.query('UPDATE documents SET updated_at = now() WHERE id = $1', [s.document_id]);
+    await refreshAutoSummary(c, s.document_id);
     return loadSection(c, s.id);
   });
 }
@@ -868,6 +888,9 @@ export async function moveSectionRow(
   await c.query('UPDATE documents SET updated_at = now() WHERE id = ANY($1::uuid[])', [
     [section.document_id, target.id],
   ]);
+  // Out of a purpose, or into one, can change the first section the summary comes from.
+  await refreshAutoSummary(c, section.document_id);
+  await refreshAutoSummary(c, target.id);
   return loadSection(c, section.id);
 }
 

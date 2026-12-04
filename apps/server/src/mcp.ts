@@ -328,7 +328,7 @@ export function createMcpServer(
         scope_id: string | null;
         scope_slug: string | null;
         project_id: string | null;
-        spec: { path_globs?: string[]; stacks?: string[] } | null;
+        spec: { path_globs?: string[]; stacks?: string[]; repository_ids?: string[] } | null;
       }>(
         `SELECT x.id, x.kind, x.heading, x.scope_id, sc.slug AS scope_slug, x.project_id,
                 COALESCE(x.scope_spec, x.change_spec) AS spec
@@ -1599,9 +1599,13 @@ export function createMcpServer(
   const checkOverlaps = async (
     db: Queryable,
     level: { organization_id: string | null; project_id: string | null },
-    rule: { path_globs?: string[]; stacks?: string[] },
+    rule: { path_globs?: string[]; stacks?: string[]; repository_ids?: string[] },
     except: string | null,
   ): Promise<string[]> => {
+    // Scopes bound to different repositories never apply to the same file. Unbound: project-wide.
+    const mine = rule.repository_ids ?? [];
+    const meets = (theirs: string[]) =>
+      !mine.length || !theirs.length || theirs.some((id) => mine.includes(id));
     const scopes = (
       await db.query<Scope>(
         `SELECT ${SCOPE_COLS} FROM scopes
@@ -1609,7 +1613,7 @@ export function createMcpServer(
             AND archived_at IS NULL AND id IS DISTINCT FROM $3::uuid`,
         [level.organization_id, level.project_id, except],
       )
-    ).rows;
+    ).rows.filter((s) => meets(s.repository_ids));
     const proposals = (await openScopeProposals(db, level.organization_id, level.project_id))
       .filter((x) => x.kind === 'new_scope' && x.project_id === level.project_id)
       .map((x) => ({
@@ -1619,7 +1623,9 @@ export function createMcpServer(
         project_id: x.project_id,
         path_globs: x.spec?.path_globs ?? [],
         stacks: x.spec?.stacks ?? [],
-      }));
+        repository_ids: x.spec?.repository_ids ?? [],
+      }))
+      .filter((x) => meets(x.repository_ids));
     const found: ScopeOverlap[] = [
       ...scopeOverlaps(rule, scopes),
       ...scopeOverlaps(rule, proposals),
@@ -1643,26 +1649,41 @@ export function createMcpServer(
 
   /**
    * The server doesn't see the repository, so the agent counts the files a scope's paths match
-   * (git ls-files) and sends the number. 0 for a scope that only matches by path is refused: it
-   * would never apply. Returns a note for the reply.
+   * (git ls-files) and sends the number. The count covers the agent's repository only, so 0 is
+   * refused only where that is every repository the scope can apply to: a project scope bound to
+   * this repository, or an unbound one of a project with no other repository. And only when it
+   * matches by path alone: with stacks it still applies. Otherwise 0 gets a note in the reply.
    */
-  const checkMatchingFiles = (
-    paths: string[] | undefined,
-    stacks: string[] | undefined,
-    matching: number | undefined,
-    projectLevel: boolean,
-  ): string => {
+  const checkMatchingFiles = async (
+    db: Queryable,
+    x: { paths?: string[]; stacks: string[]; matching?: number },
+    scope: { project_id: string | null; repository_ids: string[] },
+    remoteKey: string | null,
+  ): Promise<string> => {
+    const { paths, stacks, matching } = x;
     if (!paths?.length) return '';
     const check = `git ls-files -- ${paths.map((g) => `'${g}'`).join(' ')} | wc -l`;
     if (matching === undefined)
       return ` Check that its paths match files with \`${check}\`, and send the count as matching_files next time.`;
     if (matching > 0) return '';
-    if (projectLevel && !stacks?.length)
+    let everywhere = false;
+    if (scope.project_id && remoteKey) {
+      const repos = (
+        await db.query<{ id: string; remote_key: string }>(
+          'SELECT id, remote_key FROM repositories WHERE project_id = $1',
+          [scope.project_id],
+        )
+      ).rows;
+      const here = repos.find((r) => r.remote_key === remoteKey)?.id;
+      const applies = scope.repository_ids.length ? scope.repository_ids : repos.map((r) => r.id);
+      everywhere = !!here && applies.length > 0 && applies.every((id) => id === here);
+    }
+    if (everywhere && !stacks.length)
       throw new AppError(
         'bad_request',
-        `The paths match no file in this repository, so the scope would never apply. Fix the globs (check with \`${check}\`), or match by stacks instead.`,
+        `The paths match no file in this repository, the only one the scope applies to, so it would never apply. Fix the globs (check with \`${check}\`), or match by stacks instead.`,
       );
-    return ' Its paths match no file in this repository; it applies through its stacks or in other repositories only.';
+    return ' Its paths match no file in this repository; check that they match in the other repositories it applies to.';
   };
   const matchingFiles = z
     .number()
@@ -1759,8 +1780,13 @@ export function createMcpServer(
             );
           repositoryIds = [await repositoryOf(db, level.project_id, r.remote.key, label)];
         }
-        const matched = checkMatchingFiles(x.paths, x.stacks, x.matching_files, !!level.project_id);
-        const rule = { path_globs: x.paths, stacks: x.stacks };
+        const matched = await checkMatchingFiles(
+          db,
+          { paths: x.paths, stacks: x.stacks ?? [], matching: x.matching_files },
+          { project_id: level.project_id, repository_ids: repositoryIds ?? [] },
+          r.remote?.key ?? null,
+        );
+        const rule = { path_globs: x.paths, stacks: x.stacks, repository_ids: repositoryIds };
         const notes = await checkOverlaps(db, level, rule, null);
         const result = await proposeScope(db, a, level, {
           name: x.name,
@@ -1861,15 +1887,20 @@ export function createMcpServer(
             'bad_request',
             'A scope needs paths, stacks or a repository, or it never applies. To retire it, call archive_scope.',
           );
-        const matched = x.paths
-          ? checkMatchingFiles(x.paths, stacks, x.matching_files, !!scope.project_id)
-          : '';
+        const bound = repositoryIds ?? scope.repository_ids;
+        const matched = await checkMatchingFiles(
+          db,
+          { paths: x.paths, stacks, matching: x.matching_files },
+          { project_id: scope.project_id, repository_ids: bound },
+          r.remote?.key ?? null,
+        );
+        // Changed paths, stacks or bindings can make it repeat another scope.
         const notes =
-          x.paths || x.stacks
+          x.paths || x.stacks || repositoryIds
             ? await checkOverlaps(
                 db,
                 { organization_id: scope.organization_id, project_id: scope.project_id },
-                { path_globs: x.paths, stacks: x.stacks },
+                { path_globs: paths, stacks, repository_ids: bound },
                 scope.id,
               )
             : [];
